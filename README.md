@@ -6,6 +6,14 @@ for it, creatures that hunt, throw and warp, a parry, four difficulties, its own
 It is a `d3d9.dll` that the game loads from its own folder. It is its own project: the platform mod it grew out of
 (SCIT HD Enhanced) is a separate one, and only one of the two is installed at a time, since both are a `d3d9.dll`.
 
+## Installing
+
+Download `SCIT-Blizzard-Setup.exe` from the Releases page and run it with the game closed. It installs, updates and
+uninstalls the mod. It needs Santa Claus in Trouble (HD) on Steam, version of July 2023. The installer is not signed:
+Windows may warn about an unknown publisher, and with Smart App Control on, Windows blocks the mod.
+
+This is an early beta.
+
 ## What it changes
 
 - The main menu gets **Blizzard**: choose the levels (the original 20, or one of the extra sets if they are built),
