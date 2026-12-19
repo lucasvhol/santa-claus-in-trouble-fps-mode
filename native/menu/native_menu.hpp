@@ -1,0 +1,62 @@
+#pragma once
+// "Mod Options": the mod's settings as a real game window, opened from the game's main menu and pause
+// menu (buttons added by menu_files.cpp). Built from the game's own widgets, font, sounds and focus
+// handling; every setting applies immediately and is saved when the window closes.
+#include <windows.h>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace scit::menu {
+
+// Startup: hooks CDesktop::OnCommand and adds the button to the menus' keyboard / pad focus order.
+// `native_window` = the ModOptions template is in the loose interface.cui (menu_files.cpp).
+void Install(bool native_window);
+bool Available();          // the button and window exist
+bool IsOpen();
+// v66 Blizzard: the open page is one of Blizzard's while a level is behind it: 1 the weapon stays up and shows every
+// change, 2 the crosshair's page (it is shown in a box of its own). 0 otherwise.
+int BlizzardPage();
+// "Try it": the seconds left before the settings come back; 0 when none is running.
+float TryLeft();
+
+// Game thread, once per frame (Present): close keys, deferred game commands, live display resets.
+void OnFrame();
+
+// Raw pad buttons, before the mod's own filtering (XInput hook).
+void FeedPad(WORD raw_buttons);
+// v36: the keyboard as the game reads it (256 DIK bytes), before the mod hides anything.
+void FeedKeys(const uint8_t* raw);
+
+// v17 controller self-test (menu_tour): while it runs, the pad's state is the test's. True = `buttons` is set.
+bool TestPad(WORD& buttons);
+
+// While true the game must not see Esc / Pause, or B / Start (our window is open, or the key that closed it isn't
+// released yet). v36: also no pausing or resuming then (gameplay_qol's pause hooks).
+bool SwallowKeys();
+bool SwallowPad();
+
+// Gameplay: ask the game to restart the current level (quick-restart key, "Restart level" row).
+// Runs on the next OnFrame; false if no level is being played.
+bool RequestRestartLevel();
+// v11 co-op: start a level from the game's menus (desk command 0xE, param episode << 8 | level).
+bool StartLevel(int episode, int level);
+void MenuSound(int id);   // v60: the game's own menu sounds: 0 click, 3 focus, 4 error
+// v9: closes the game's pause menu (its own "Continue"), if it shows. False if it doesn't.
+bool ContinueGame();
+
+// Every text the window can show, for the tests (does it fit its box?). Steps through the settings' values
+// and puts the settings back.
+struct MenuText { enum Kind { Title, List, Label, Value, Help, Note, Small } kind; std::wstring text; };
+std::vector<MenuText> AllTexts();
+struct MenuPlace { std::wstring group, page; std::vector<std::wstring> rows; int shown = 0, buttons = 0; };   // v40: for the tests
+std::vector<MenuPlace> Outline();
+
+// v41: "Choose your levels": row 0-3 -> the chapter_levels setting, and choosing one.
+int LevelSet(int row);
+void UseLevels(int which);
+
+// The game's own UI sounds: 0 click, 3 focus, 4 error.
+void UiSound(int id);
+
+} // namespace scit::menu

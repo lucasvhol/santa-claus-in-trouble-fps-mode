@@ -1,0 +1,64 @@
+#pragma once
+// Soundtrack choice: the game's own OST, the classic 2002 tracks, both, Christmas MIDIs, a custom folder, or the mod's carols by place.
+//
+// The game plays its music through one FMOD channel group named "playlist" (0x514A90): it stops the group,
+// then plays every stream loaded from audio/music/*.mp3 into it (paused, delayed back to back, then unpaused).
+// It ships one file, so the playlist is one looping track. The mod hooks the exe's FMOD imports:
+//   System::playSound  - a play into the playlist group gets the chosen track's Sound instead (same group,
+//                        so the game's pause / stop / music volume and the mod's music slider still apply);
+//   ChannelControl::stop - the game stopping the playlist group (level change, quit) is remembered;
+//   Studio::System::update - once per game frame, on the game's thread: advances to the next track when one
+//                        ends, and switches live when the music option or front end / level changes.
+// v35: the game starts its music once and lets it run; so does the mod. A track that has to make room (menu / level, another
+// soundtrack) goes on later where it stopped (playlist.hpp).
+// Tracks are read from <game>\scit-music\{classic,midi,custom}\ (the player's own files) and carols\ (the mod's MIDI files,
+// used when midi\ is empty).
+// FMOD opens them itself: FMOD_CREATESOUNDEXINFO.ignoresetfilesystem bypasses the game's pak file system.
+#include "audio/carol_places.hpp"
+#include "audio/playlist.hpp"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace scit::audio::music {
+
+enum Source : int {
+    kGame = 0,           // the game's own soundtrack (unchanged)
+    kClassic = 1,        // the original 2002 tracks
+    kClassicAndGame = 2, // both, alternating
+    kMidi = 3,           // Christmas MIDIs (FMOD's MIDI player with Windows' gm.dls)
+    kEverything = 4,     // all of the above
+    kCustom = 5,         // any mp3 / ogg / wav / flac / mid in the custom folder
+    kCarols = 6,         // v52: the mod's own carols, one for the menus and one for every level (carol_places.hpp)
+    kSourceCount
+};
+
+// DllMain and plugin init (like AudioMixer): patches the exe's import slots once fmod is bound.
+void InstallEarly();
+void InstallLate();
+
+// v17.1: the next sound effect played between these two calls is pitched (1 = normal); Disarm says whether one was.
+void ArmPitch(float pitch);
+bool DisarmPitch();
+
+// For the menu: "Classic (3 tracks)" etc. and the number of files found per folder.
+int TrackCount(int source);
+std::wstring MusicFolder();
+
+// A stand-in for FMOD and the game, so the whole path can be tested (tests/native_tests).
+struct TestHooks {
+    uintptr_t create, play, stop, isPlaying, setMode, release, setPaused, getVolume, setVolume, getPosition, setPosition, getLength, openState;
+    double (*now)();
+    bool (*level)();
+    std::vector<Track> classic, midi;
+    bool threads = false;   // music_probe: close on another thread, as in the game
+    CarolPlace (*place)() = nullptr;   // v52: where the game is, for Carols
+};
+void UseForTests(const TestHooks& t);
+int TestCreate(void* system, const char* name, void** sound);
+int TestPlay(void* system, void* sound, void* group, void** channel);   // paused, as the game does
+int TestStop(void* control);
+void TestTick();
+
+} // namespace scit::audio::music

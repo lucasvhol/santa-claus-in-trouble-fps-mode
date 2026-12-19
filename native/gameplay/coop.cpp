@@ -1,0 +1,504 @@
+// See coop.hpp. v13: the rules live in the Rust core (crates/coop, native/net/scit_coop.h); this file only
+// reads the game for it, moves bytes between it and Steam, and carries out what it asks.
+#include "gameplay/coop.hpp"
+#include "core/config.hpp"
+#include "core/version_detect.hpp"
+#include "diagnostics/logger.hpp"
+#include "game/game_api.hpp"
+#include "performance/hitches.hpp"
+#include "gameplay/modes.hpp"
+#include "gameplay/random_chapter.hpp"
+#include "gameplay/moves.hpp"
+#include "gameplay/team.hpp"
+#include "menu/native_menu.hpp"
+#include "net/scit_coop.h"
+#include "net/local_link.hpp"
+#include "net/steam_link.hpp"
+#include "random/hard_version.hpp"
+#include "rendering/partner_santa.hpp"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <vector>
+
+namespace scit::gameplay::coop {
+namespace {
+
+namespace steam = net::steam;
+using diagnostics::LogLevel;
+
+void Log(const char* fmt, ...) {
+    char b[512];
+    va_list ap;
+    va_start(ap, fmt);
+    std::vsnprintf(b, sizeof b, fmt, ap);
+    va_end(ap);
+    diagnostics::Logger::Instance().Log(LogLevel::Info, "coop", "%s", b);
+}
+
+constexpr int kChanPresence = 0, kChanEvents = 1;
+constexpr uint32_t kBehaviourExtraLife = 11;
+
+ScCoop* g_core = nullptr;
+bool g_coreTried = false;
+ScStatus g_status{};
+ScTeam g_team{};
+double g_now = 0;
+bool g_loopback = false;
+bool g_available = false;
+bool g_linkTried = false;
+bool g_local = false;   // v15: two copies on this PC instead of Steam (coop_local)
+
+// v15: where the bytes go: Steam, or the local link (the same calls).
+namespace wire {
+bool Init() { return g_local ? net::local::Init() : steam::Init(); }
+uint64_t MyId() { return g_local ? net::local::MyId() : steam::MyId(); }
+const std::vector<steam::Friend>& FriendsInGame(double now) { return g_local ? net::local::FriendsInGame(now) : steam::FriendsInGame(now); }
+std::string NameOf(uint64_t id) { return g_local ? net::local::NameOf(id) : steam::NameOf(id); }
+void SetRichPresence(const char* k, const char* v) { g_local ? net::local::SetRichPresence(k, v) : steam::SetRichPresence(k, v); }
+bool Send(uint64_t to, const std::string& d, bool rel, int ch) { return g_local ? net::local::Send(to, d, rel, ch) : steam::Send(to, d, rel, ch); }
+void Receive(int ch, std::vector<steam::Received>& out) { g_local ? net::local::Receive(ch, out) : steam::Receive(ch, out); }
+void Accept(uint64_t id) { g_local ? net::local::Accept(id) : steam::Accept(id); }
+void Close(uint64_t id) { g_local ? net::local::Close(id) : steam::Close(id); }
+} // namespace wire
+
+std::string g_notice;
+double g_noticeUntil = 0;
+
+bool Core() {
+    if (!g_coreTried) {
+        g_coreTried = true;
+        if (!scit_coop_abi(sizeof(ScFrameIn), sizeof(ScElem), sizeof(ScCmd), sizeof(ScStatus), sizeof(ScPartner), sizeof(ScTeam))) {
+            Log("the co-op library doesn't match this build (struct sizes): co-op off");
+            return false;
+        }
+        g_core = scit_coop_new();
+        if (g_core) scit_coop_set_version(g_core, SCIT_ENHANCED_VERSION);
+        Log(g_core ? "co-op core ready (Rust)" : "co-op core couldn't start");
+    }
+    return g_core && !scit_coop_poisoned(g_core);
+}
+
+std::wstring Wide(const std::string& s) { return std::wstring(s.begin(), s.end()); }
+std::string Text(const ScCmd& c) { return std::string(reinterpret_cast<const char*>(c.data), c.len); }
+
+// ---- this game's state ----
+ScWhere Here(bool& inLevel) {
+    ScWhere w{};
+    int e = 0, l = 0;
+    inLevel = game::InLevel() && game::SessionLevel(e, l);
+    if (inLevel) {
+        w.episode = int16_t(e);
+        w.level = int16_t(l);
+        w.hard = uint8_t(e == random_chapter::kEpisode ? random_chapter::CurrentHard() : 0);
+    }
+    return w;
+}
+bool Same(const ScWhere& a, const ScWhere& b) { return a.episode == b.episode && a.level == b.level && a.hard == b.hard; }
+
+bool InMenus() {
+    auto* desk = static_cast<uint8_t*>(game::Desk());
+    uint32_t mode = 0, sub = 6;
+    if (!desk || !game::ReadU32(desk + game::kDeskMode, mode) || mode != 1) return false;
+    game::ReadU32(desk + game::kDeskSubScreen, sub);
+    return !menu::IsOpen() && (game::WindowVisible(game::kDeskMainMenu) || sub != 6);
+}
+
+// ---- the level: shared elements by element index (the same level file on both PCs) ----
+struct Tracked { uint32_t index; uint8_t* elem; uint8_t* type; game::Vec3 pos; };
+void* g_levelPtr = nullptr;
+ScWhere g_levelWhere{};
+bool g_haveLevel = false;
+std::vector<Tracked> g_tracked;
+std::vector<uint8_t> g_flags;
+
+uint8_t KindOf(uint32_t behaviour) {
+    if (behaviour == game::kBehaviourPresent) return kScPresent;
+    if (behaviour == game::kBehaviourSavepoint) return kScCheckpoint;
+    if (game::IsCreatureBehaviour(behaviour)) return kScCreature;
+    if (behaviour == kBehaviourExtraLife) return kScExtraLife;
+    return 0;
+}
+
+void ScanLevel(const ScWhere& at, const game::Vec3& start) {
+    g_tracked.clear();
+    std::vector<ScElem> elems;
+    uint32_t i = 0;
+    game::ForEachElement([&](const game::Element& e) {
+        if (const uint8_t kind = KindOf(e.behaviour)) {
+            g_tracked.push_back({ i, e.elem, e.type, e.pos });
+            elems.push_back({ i, kind, uint8_t((e.flags & 1) != 0), { e.pos.x, e.pos.y, e.pos.z } });
+        }
+        ++i;
+        return true;
+    });
+    g_flags.assign(g_tracked.size(), 0);
+    scit_coop_set_level(g_core, at, { start.x, start.y, start.z }, elems.data(), uint32_t(elems.size()));
+}
+
+Tracked* Find(uint32_t index) {
+    for (Tracked& t : g_tracked)
+        if (t.index == index) return &t;
+    return nullptr;
+}
+
+void ReadFlags() {
+    for (size_t k = 0; k < g_tracked.size(); ++k) {
+        uint32_t f = 0;
+        g_flags[k] = game::ReadU32(g_tracked[k].elem + game::kElemFlags, f) ? uint8_t(f & 1) : g_flags[k];
+    }
+}
+
+void MarkElement(Tracked& t, uint32_t bits) {
+    uint32_t f = 0;
+    if (game::ReadU32(t.elem + game::kElemFlags, f)) game::WriteU32(t.elem + game::kElemFlags, f | bits);
+}
+
+// ---- what the core asks ----
+void Execute(const ScCmd& c) {
+    switch (c.kind) {
+    case kScSend:
+        wire::Send(c.peer, std::string(reinterpret_cast<const char*>(c.data), c.len), c.reliable != 0,
+                    c.reliable ? kChanEvents : kChanPresence);
+        break;
+    case kScSetPresence: wire::SetRichPresence("scit_coop", Text(c).c_str()); break;
+    case kScAccept: wire::Accept(c.peer); break;
+    case kScClose: wire::Close(c.peer); break;
+    case kScCollectPresent:
+        if (Tracked* t = Find(c.index)) {
+            const bool counted = game::CollectPresentForPartner(t->elem);
+            if (!counted) MarkElement(*t, 1);   // the fallback: at least gone
+            uint32_t variant = 0;
+            game::ReadU32(t->type + game::kTypeMisc, variant);
+            game::SpawnPresentSparkle(t->pos, int(std::min<uint32_t>(variant, 2)));
+            game::PlaySound("Present_Collected", &t->pos, 0.6f);
+            if (!counted) Log("present #%u: the game's counter wasn't reachable (only hidden)", c.index);
+        }
+        break;
+    case kScMarkElement:
+        if (Tracked* t = Find(c.index)) MarkElement(*t, c.bits);
+        break;
+    case kScSetRespawn:
+        if (!game::SetRespawn({ c.pos.x, c.pos.y, c.pos.z }, c.yaw)) Log("respawn point couldn't be moved");
+        break;
+    case kScStartLevel: {
+        const ScWhere& at = c.at;
+        if (at.episode == random_chapter::kEpisode && !random_chapter::StartHard(at.hard)) {
+            Log("Hard chapter %d not ready here yet", at.hard);
+            break;
+        }
+        const bool ok = menu::StartLevel(at.episode, at.level);
+        Log("starting level %d-%d%s: %s", at.episode, at.level, at.hard ? " (Hard)" : "", ok ? "started" : "failed");
+        break;
+    }
+    case kScTeleport:
+        if (!game::Teleport({ c.pos.x, c.pos.y, c.pos.z })) Log("teleport failed");
+        break;
+    case kScSetLives:
+        if (uint8_t* s = game::Session()) {
+            const bool ok = game::WriteI32(s + game::kSessLives, c.value);
+            Log("lives set to %d%s", c.value, ok ? "" : " (failed)");
+        }
+        break;
+    case kScSound: game::PlaySound(Text(c).c_str(), &reinterpret_cast<const game::Vec3&>(c.pos), 0.5f); break;
+    case kScNotify:
+        g_notice = Text(c);
+        g_noticeUntil = g_now + c.secs;
+        Log("notice: %s", g_notice.c_str());
+        break;
+    case kScLog: Log("%s", Text(c).c_str()); break;
+    case kScWhoIs: scit_coop_set_name(g_core, c.peer, wire::NameOf(c.peer).c_str()); break;   // v16: joined through Steam
+    case kScUnbubble: team::OnUnbubble({ c.pos.x, c.pos.y, c.pos.z }, c.yaw); break;   // v18
+    case kScDie: team::OnDie(); break;
+    case kScRespawn: team::OnRespawn(); break;
+    case kScBounced: team::OnBounced(); break;
+    default: break;
+    }
+}
+
+// v14: the partner's pose for the renderer (the two received poses blended; decoded once each).
+struct PoseCache { std::string blob; std::vector<anim::skin::Bone34> bones; bool ok = false; };
+PoseCache g_poseA, g_poseB;
+const PoseCache& Decoded(PoseCache& c, const uint8_t* data, uint32_t len) {
+    const std::string blob(reinterpret_cast<const char*>(data), len);
+    if (blob != c.blob) {
+        c.blob = blob;
+        c.ok = !blob.empty() && anim::skin::DecodePose(blob, c.bones);
+    }
+    return c;
+}
+void UpdatePartnerModel() {
+    ScPartner p{};
+    if (!g_core || !scit_coop_partner(g_core, &p)) return;
+    const PoseCache& a = Decoded(g_poseA, p.pose_a, p.pose_a_len);
+    const PoseCache& b = Decoded(g_poseB, p.pose_b, p.pose_b_len);
+    static std::vector<anim::skin::Bone34> mixed;
+    if (a.ok && b.ok && anim::skin::BlendPoses(a.bones, b.bones, p.f, mixed)) {}
+    else if (a.ok) mixed = a.bones;
+    else if (b.ok) mixed = b.bones;
+    else return;
+    const float pos[3] = { p.pos.x, p.pos.y, p.pos.z };
+    rendering::partner_santa::SetPartner(true, pos, p.yaw, mixed);
+}
+
+void Drain() {
+    ScCmd c{};
+    while (scit_coop_next(g_core, &c)) Execute(c);
+    scit_coop_status(g_core, &g_status);
+    if (!scit_coop_team(g_core, &g_team)) g_team = ScTeam{};
+}
+
+} // namespace
+
+void Frame(const core::ModConfig& c, double now) {
+    g_now = now;
+    static const std::vector<anim::skin::Bone34> kNone;
+    rendering::partner_santa::SetPartner(false, nullptr, 0.f, kNone);   // drawn again below while there is a partner
+    if (!game::CallsReady() || !Core()) return;
+    g_loopback = c.coop_loopback;
+    scit_coop_set_rules(g_core, ScRules{ uint8_t(c.coop_style == 1), uint8_t(c.coop_bubble), uint8_t(c.coop_bubble_limit), uint8_t(c.coop_bounce),
+                                         uint8_t(c.coop_twins), uint8_t(c.coop_exit), uint8_t(c.coop_combo), uint8_t(c.coop_rank) });
+    if (!g_loopback && c.coop_local != g_local && g_status.state == 0) {   // switched between Steam and local
+        g_local = c.coop_local;
+        g_available = false;
+        g_linkTried = false;
+    }
+    if (!g_loopback && !g_available) {
+        if (!g_linkTried) { g_linkTried = true; g_available = wire::Init(); }
+        if (!g_available) return;
+    }
+    // v16: Steam invites. "Join Game" / an accepted invite: join that friend. While I play alone (and let
+    // friends in), Steam's "connect" presence makes "Join Game" show on me.
+    if (!g_loopback && !g_local) {
+        scit_coop_set_open(g_core, uint8_t(c.coop_open));
+        uint64_t host = 0;
+        while (steam::TakeJoinRequest(host)) {
+            if (g_status.state == 3) { Log("a Steam join while playing together: ignored"); continue; }
+            const std::string name = steam::NameOf(host);
+            scit_coop_join(g_core, host, name.c_str());
+            g_notice = "Joining " + (name.empty() ? std::string("your friend") : name) + "...";
+            g_noticeUntil = now + 4.0;
+            Drain();
+        }
+        static std::string s_connect = "?";
+        const std::string want = (g_status.state == 0 && c.coop_open) ? steam::ConnectString() : std::string();
+        if (want != s_connect) {
+            s_connect = want;
+            steam::SetRichPresence("connect", want.c_str());
+        }
+    }
+    // Received packets go to the core; it handles them in this frame.
+    // v47: alone, Steam isn't asked at all: asking can wait for Steam's own work. A friend who joins shows up as a request to
+    // connect (a callback), and from then on it is every picture. A connection stays open for a few minutes after playing
+    // together, and a friend coming back over it makes no new request: so it goes on for that long.
+    static double s_together = -1000.0;
+    if (g_status.state != 0) s_together = now;
+    if (!g_loopback && (g_local || now - s_together < 600.0 || steam::Wrote(600.0))) {
+        performance::hitches::Step("Steam messages");
+        std::vector<steam::Received> in;
+        wire::Receive(kChanEvents, in);
+        wire::Receive(kChanPresence, in);
+        for (const auto& r : in) scit_coop_packet(g_core, r.from, uint8_t(r.is_friend), reinterpret_cast<const uint8_t*>(r.data.data()), uint32_t(r.data.size()));
+        performance::hitches::Step("co-op");
+    }
+
+    bool inLevel = false;
+    const ScWhere here = Here(inLevel);
+    game::Vec3 feet{};
+    const bool havePos = inLevel && game::GetPos(feet);
+    // A new level (or the same one started again): read its shared elements.
+    void* lvl = game::Level();
+    if (!inLevel) {
+        if (g_haveLevel) { scit_coop_clear_level(g_core); g_tracked.clear(); g_flags.clear(); }
+        g_haveLevel = false;
+        g_levelPtr = nullptr;
+    } else if ((lvl != g_levelPtr || !Same(here, g_levelWhere) || !g_haveLevel) && havePos) {
+        g_levelPtr = lvl;
+        g_levelWhere = here;
+        g_haveLevel = true;
+        ScanLevel(here, feet);
+    }
+    if (g_haveLevel) ReadFlags();
+
+    ScFrameIn in{};
+    in.now = now;
+    in.my_id = g_loopback ? 0 : wire::MyId();
+    in.at = here;
+    in.in_level = uint8_t(inLevel && g_haveLevel);
+    in.in_menus = uint8_t(InMenus());
+    in.feet = { feet.x, feet.y, feet.z };
+    in.lives = -1;
+    if (uint8_t* pl = game::Player()) {
+        game::ReadF(pl + game::kPlayerYaw, in.yaw);
+        float air = 0.f;
+        in.airborne = uint8_t(game::ReadF(pl + game::kPlayerAirTime, air) && air > 0.f);
+        float death = -1.f;
+        in.dying = uint8_t(inLevel && game::ReadF(pl + game::kPlayerDeath, death) && death >= 0.f);
+    }
+    in.jump_held = uint8_t(moves::JumpHeld());
+    if (havePos) {
+        game::Vec3 x{};
+        float r = 0.f;
+        if (modes::NearestExit(feet, x, r)) { in.has_gate = 1; in.gate = { x.x, x.y, x.z }; }
+    }
+    if (inLevel) {
+        int32_t lives = -1;
+        if (uint8_t* s = game::Session(); s && game::ReadI32(s + game::kSessLives, lives) && lives >= 0 && lives < 100) in.lives = lives;
+        float f[3] = { feet.x, feet.y, feet.z }, ex[3] = {};
+        if (havePos && modes::AtExitNow(f, ex)) { in.at_exit = 1; in.exit_pos = { ex[0], ex[1], ex[2] }; }
+    }
+    in.game_stamp = core::kKnownTimestamp_20230706;
+    in.hard_version = scit::random::HardFingerprint();
+    in.loopback = uint8_t(g_loopback);
+    const std::string& pose = rendering::partner_santa::MyPose();
+    in.pose = pose.empty() ? nullptr : reinterpret_cast<const uint8_t*>(pose.data());
+    in.pose_len = uint32_t(pose.size());
+    scit_coop_frame(g_core, &in, g_flags.data(), uint32_t(g_flags.size()));
+    Drain();
+    UpdatePartnerModel();
+}
+
+bool Available() { return g_core && (g_available || g_loopback); }
+bool Active() { return g_core && g_status.state == 3; }
+
+const ScTeam& TeamNow() { return g_team; }
+bool Leading() { return !Active() || g_status.leader; }
+bool Fell(const game::Vec3& safe) {
+    if (!Active() || !scit_coop_fell(g_core, { safe.x, safe.y, safe.z })) return false;
+    scit_coop_team(g_core, &g_team);   // in the bubble from this moment on
+    return true;
+}
+void Bounced() { if (Active()) scit_coop_bounced(g_core); }
+uint8_t* ElementAt(uint32_t index) {
+    Tracked* t = Find(index);
+    return t ? t->elem : nullptr;
+}
+bool ElementPlace(uint32_t index, game::Vec3& at) {
+    Tracked* t = Find(index);
+    if (t) at = t->pos;
+    return t != nullptr;
+}
+std::string PartnerName() { return g_status.name; }
+
+std::wstring StatusText() {
+    if (!Available()) return g_local ? L"Local co-op: no free port" : L"Steam not available";
+    const std::wstring name = Wide(g_status.name);
+    switch (g_status.state) {
+    case 1: return L"Inviting " + name + L"...";
+    case 2: return L"Joining " + name + L"...";
+    case 3: return L"Playing with " + name + (g_status.leader ? L" (you lead)" : L"");
+    default: return g_local && !g_loopback ? L"Local co-op (this PC): " + Wide(net::local::MyName().c_str()) : L"Not playing together";
+    }
+}
+
+namespace {
+// v16: on Steam every online friend (those in this game first); locally the other copies.
+const std::vector<steam::Friend>& Friends() {
+    static const std::vector<steam::Friend> none;
+    if (!g_available || g_loopback) return none;
+    return g_local ? wire::FriendsInGame(g_now) : steam::OnlineFriends(g_now);
+}
+std::vector<std::pair<uint64_t, double>> g_steamInvited;   // Steam invites sent (id, when)
+bool SteamInvitedRecently(uint64_t id) {
+    for (const auto& [who, at] : g_steamInvited) if (who == id && g_now - at < 120.0) return true;
+    return false;
+}
+bool InvitesMe(const steam::Friend& f) { return f.coop == "invite:" + std::to_string(wire::MyId()); }
+} // namespace
+
+// v16: four while an invite or join is pending (its Cancel row takes the eighth line).
+int FriendCount() { return Active() ? 0 : std::min(g_status.state == 0 ? 5 : 4, int(Friends().size())); }
+int SessionState() { return int(g_status.state); }
+std::wstring FriendName(int i) {
+    const auto& f = Friends();
+    if (i < 0 || size_t(i) >= f.size()) return std::wstring();
+    std::string plain;
+    for (unsigned char ch : f[size_t(i)].name) {
+        if (plain.size() >= 20) break;
+        if (ch >= 0x20 && ch < 0x7F) plain += char(ch);
+        else if (ch >= 0xC0) plain += '?';
+    }
+    return Wide(plain.empty() ? std::string("Friend") : plain);
+}
+std::wstring FriendAction(int i) {
+    const auto& fs = Friends();
+    if (i < 0 || size_t(i) >= fs.size()) return L"";
+    const steam::Friend& f = fs[size_t(i)];
+    if (g_status.partner == f.id && g_status.state == 1) return L"Invited - waiting";
+    if (g_status.partner == f.id && g_status.state == 2) return L"Joining...";
+    if (InvitesMe(f)) return L"Join";
+    if (f.coop.rfind("with:", 0) == 0) return L"Busy";
+    if (!f.in_game) return SteamInvitedRecently(f.id) ? L"Invite sent" : L"Invite";
+    return L"Invite";
+}
+bool FriendInGame(int i) {
+    const auto& fs = Friends();
+    return i >= 0 && size_t(i) < fs.size() && fs[size_t(i)].in_game;
+}
+bool FriendInvitesMe(int i) {
+    const auto& fs = Friends();
+    return i >= 0 && size_t(i) < fs.size() && InvitesMe(fs[size_t(i)]);
+}
+bool CanSteamInvite() { return g_available && !g_loopback && !g_local && !Active() && steam::OverlayAvailable(); }
+void SteamInvite() {
+    if (!CanSteamInvite()) return;
+    if (!steam::OpenInviteOverlay()) {
+        g_notice = "The Steam overlay didn't open: invite a friend from the list instead";
+        g_noticeUntil = g_now + 6.0;
+    }
+}
+bool Local() { return g_local && !g_loopback; }
+void PickFriend(int i) {
+    const auto& fs = Friends();
+    if (i < 0 || size_t(i) >= fs.size() || !Core()) return;
+    const steam::Friend f = fs[size_t(i)];
+    if (InvitesMe(f)) {
+        scit_coop_join(g_core, f.id, f.name.c_str());
+    } else {
+        scit_coop_invite(g_core, f.id, f.name.c_str());
+        // v16: also a real Steam invite: a message with "Join" that starts the game for them if needed.
+        if (!g_local && steam::InviteToGame(f.id)) g_steamInvited.push_back({ f.id, g_now });
+    }
+    Drain();
+}
+bool CanLeave() { return g_status.state != 0 && !g_loopback; }
+void Leave() {
+    if (!Core()) return;
+    scit_coop_leave(g_core);
+    Drain();
+}
+
+bool CanGoToPartner() {
+    bool inLevel = false;
+    const ScWhere here = Here(inLevel);
+    return Active() && inLevel && g_status.partner_known && g_status.partner_in_level && Same(g_status.partner_at, here);
+}
+void GoToPartner() {
+    if (!CanGoToPartner()) return;
+    const game::Vec3 to{ g_status.partner_pos.x, g_status.partner_pos.y + 1.0f, g_status.partner_pos.z };
+    Log("travel to %s: %s", g_status.name, game::Teleport(to) ? "done" : "failed");
+}
+
+View Get() {
+    View v;
+    ScVec3 p{};
+    if (!Active() || !scit_coop_view(g_core, &p)) return v;
+    v.show = true;
+    v.model = rendering::partner_santa::DrewPartner();
+    v.x = p.x; v.y = p.y; v.z = p.z;
+    v.name = g_status.name;
+    game::Vec3 me{};
+    if (game::GetPos(me)) {
+        const float dx = me.x - p.x, dy = me.y - p.y, dz = me.z - p.z;
+        v.distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+    }
+    return v;
+}
+
+std::string Notice(double now) { return now < g_noticeUntil ? g_notice : std::string(); }
+
+} // namespace scit::gameplay::coop

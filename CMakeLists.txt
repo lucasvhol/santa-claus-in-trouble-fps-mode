@@ -1,0 +1,270 @@
+cmake_minimum_required(VERSION 3.25)
+cmake_policy(SET CMP0141 NEW)
+project(scit_hd_enhanced VERSION 1.0.0 LANGUAGES CXX RC)
+
+# The mod's version: the only place it is written down. A release tag must be "v" + this.
+set(SCIT_VERSION "0.1.0-beta.1")
+# v69: ON builds Blizzard's own project: the first-person mod alone, with its own settings file and log.
+option(SCIT_BLIZZARD "Build the first-person mod alone" ON)   # this repository is that mod
+set(SCIT_VERSION_NUMS "1,0,0,1")
+
+set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
+    message(FATAL_ERROR "scit-hd-enhanced native proxy MUST be built as 32-bit x86 (Win32). Current pointer size: ${CMAKE_SIZEOF_VOID_P}")
+endif()
+
+add_compile_definitions(
+    WIN32_LEAN_AND_MEAN
+    NOMINMAX
+    _CRT_SECURE_NO_WARNINGS
+    SCIT_ENHANCED_VERSION="${SCIT_VERSION}"
+)
+if(SCIT_BLIZZARD)
+    add_compile_definitions(SCIT_BLIZZARD_BUILD)
+endif()
+
+if(MSVC)
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/W4> $<$<COMPILE_LANGUAGE:CXX>:/permissive-> $<$<COMPILE_LANGUAGE:CXX>:/EHsc> $<$<COMPILE_LANGUAGE:CXX>:/utf-8> $<$<COMPILE_LANGUAGE:CXX>:/MP>)
+    # v34: the programs name their debug file only, not the folder they were built in.
+    add_link_options(/PDBALTPATH:%_PDB%)
+    # Use static CRT (/MT) so the proxy DLL has zero external MSVC redistributable dependencies
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
+# v34: name, version and licence in a program's Properties.
+function(scit_version_resource target name type desc)
+    set(SCIT_RC_NAME ${name})
+    set(SCIT_RC_TYPE ${type})
+    set(SCIT_RC_DESC ${desc})
+    set(SCIT_RC_FLAGS 0)
+    if(SCIT_VERSION MATCHES "-")
+        set(SCIT_RC_FLAGS VS_FF_PRERELEASE)
+    endif()
+    configure_file(${CMAKE_CURRENT_SOURCE_DIR}/native/resources/version.rc.in ${CMAKE_BINARY_DIR}/gen/${target}_version.rc @ONLY)
+    target_sources(${target} PRIVATE ${CMAKE_BINARY_DIR}/gen/${target}_version.rc)
+endfunction()
+
+# Embedded Inika Bold: the typeface of the game's menus (SIL OFL 1.1, third_party/inika/OFL.txt).
+set(SCIT_GEN_DIR ${CMAKE_BINARY_DIR}/gen)
+function(scit_embed_binary src var out)
+    file(READ ${src} hex HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," arr "${hex}")
+    file(WRITE ${out} "// generated from third_party (see CMakeLists.txt)\n#pragma once\nalignas(4) static const unsigned char ${var}[] = {${arr}};\n")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${src})
+endfunction()
+scit_embed_binary(${CMAKE_CURRENT_SOURCE_DIR}/third_party/inika/Inika-Bold.ttf kInikaBold ${SCIT_GEN_DIR}/inika_bold.h)
+
+# v9 Random chapter: level files, walk graph, generator, mesh reader, occlusion baker (no game access).
+add_library(scit_random STATIC
+    native/random/level.cpp
+    native/random/levelwalk.cpp
+    native/random/levelgen.cpp
+    native/random/pak_index.cpp
+    native/random/mesh.cpp
+    native/random/bake.cpp
+    native/random/relight.cpp
+    native/random/tiles.cpp
+    native/random/hard_themes.cpp
+    native/random/blueprint.cpp
+)
+target_include_directories(scit_random PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/native)
+
+# v13: the Rust co-op core (crates/coop), a 32-bit static library with the static CRT (.cargo/config.toml).
+find_program(CARGO cargo REQUIRED)
+set(SCIT_RUST_TARGET i686-pc-windows-msvc)
+set(SCIT_COOP_LIB ${CMAKE_CURRENT_SOURCE_DIR}/target/${SCIT_RUST_TARGET}/release/scit_coop.lib)
+file(GLOB SCIT_COOP_SRC CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/crates/coop/src/*.rs)
+add_custom_command(
+    OUTPUT ${SCIT_COOP_LIB}
+    COMMAND ${CARGO} build -p scit-coop --lib --release --target ${SCIT_RUST_TARGET}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    DEPENDS ${SCIT_COOP_SRC} ${CMAKE_CURRENT_SOURCE_DIR}/crates/coop/Cargo.toml ${CMAKE_CURRENT_SOURCE_DIR}/.cargo/config.toml
+    COMMENT "Building the Rust co-op core (scit-coop, ${SCIT_RUST_TARGET})"
+    VERBATIM)
+add_custom_target(scit_coop_build DEPENDS ${SCIT_COOP_LIB})
+add_library(scit_coop STATIC IMPORTED GLOBAL)
+set_target_properties(scit_coop PROPERTIES
+    IMPORTED_LOCATION ${SCIT_COOP_LIB}
+    # what `--print native-static-libs` reports for the Rust standard library
+    INTERFACE_LINK_LIBRARIES "ntdll;userenv;ws2_32;dbghelp;synchronization")
+add_dependencies(scit_coop scit_coop_build)
+
+# Core shared library (static) for unit testing and proxy inclusion
+add_library(scit_core STATIC
+    native/core/version_detect.cpp
+    native/core/aob_scanner.cpp
+    native/core/config.cpp
+    native/core/leaderboard_guard.cpp
+    native/core/score_guard.cpp
+    native/core/plugin_main.cpp
+    native/hooks/x86_disasm_min.cpp
+    native/hooks/hook_manager.cpp
+    native/diagnostics/logger.cpp
+    native/display/display_manager.cpp
+    native/performance/frame_limiter.cpp
+    native/performance/hitches.cpp
+    native/gameplay/strafe.cpp
+    native/rendering/shader_ahead.cpp
+    native/rendering/render_manager.cpp
+    native/audio/audio_config.cpp
+    native/audio/music_player.cpp
+    native/overlay/game_skin.cpp
+    native/overlay/game_font.cpp
+    native/overlay/hud_art.cpp
+    native/core/presets.cpp
+    native/core/play_styles.cpp
+    native/anim/anim_data.cpp
+    native/anim/anim_player.cpp
+    native/anim/santa_skin.cpp
+    native/game/scene_ray.cpp
+    native/input/input_manager.cpp
+    native/input/controller_hooks.cpp
+    native/gameplay/gameplay_qol.cpp
+    native/gameplay/camera_control.cpp
+    native/gameplay/moves.cpp
+    native/gameplay/ride.cpp
+    native/gameplay/ledge.cpp
+    native/gameplay/modes.cpp
+    native/gameplay/random_chapter.cpp
+    native/gameplay/ghost.cpp
+    native/gameplay/coop.cpp
+    native/net/steam_link.cpp
+    native/net/local_link.cpp
+    native/menu/menu_tour.cpp
+    native/core/instance.cpp
+    native/rendering/world_camera.cpp
+    native/rendering/partner_santa.cpp
+    native/rendering/foot_fit.cpp
+    native/gameplay/analog_move.cpp
+    native/gameplay/travel.cpp
+    native/gameplay/adventure.cpp
+    native/gameplay/pit_rescue.cpp
+    native/gameplay/lock_on.cpp
+    native/gameplay/creature_ai.cpp
+    native/gameplay/team.cpp
+    native/gameplay/fun.cpp
+    native/rendering/suit.cpp
+    native/overlay/overlay_renderer.cpp
+    native/game/game_api.cpp
+    native/menu/menu_files.cpp
+    native/menu/native_menu.cpp
+    native/shooter/view_mesh.cpp
+    native/shooter/shooter.cpp
+    native/shooter/santa_arms.cpp
+    native/shooter/paint.cpp
+    native/shooter/viewmodel.cpp
+    native/shooter/sfx.cpp
+    native/night/night.cpp
+)
+
+target_include_directories(scit_core PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/native
+    ${SCIT_GEN_DIR}
+)
+
+target_link_libraries(scit_core PUBLIC
+    scit_random
+    scit_coop
+    windowscodecs
+    ole32
+    user32
+    gdi32
+    advapi32
+    winmm
+    shell32
+    dxgi
+    bcrypt
+)
+
+# x86 d3d9.dll proxy
+add_library(scit_d3d9_proxy SHARED
+    native/proxy/d3d9_proxy.cpp
+    native/proxy/d3d9_wrappers.cpp
+    native/proxy/d3d9.def
+)
+
+set_target_properties(scit_d3d9_proxy PROPERTIES
+    OUTPUT_NAME "d3d9"
+    PREFIX ""
+    SUFFIX ".dll"
+)
+
+target_link_libraries(scit_d3d9_proxy PRIVATE scit_core)
+scit_version_resource(scit_d3d9_proxy d3d9.dll VFT_DLL "SCIT HD Enhanced (mod for Santa Claus in Trouble HD)")
+
+# v34: the installer's logic, tested with the rest; the program itself is at the end of this file.
+add_library(scit_setup_core STATIC native/installer/setup_core.cpp)
+target_link_libraries(scit_setup_core PUBLIC scit_core version)
+
+# Tests & synthetic harness
+enable_testing()
+
+add_executable(scit_native_tests
+    tests/native_tests/test_main.cpp
+)
+target_link_libraries(scit_native_tests PRIVATE scit_core scit_setup_core)
+# v49: in parts, so `ctest -j 6` runs them side by side; the program without arguments runs everything.
+set(SCIT_SLOW_TESTS TestPlans1 TestPlans2 TestPlans3 TestPlans4 TestPlans5 TestPlans6 TestRemix TestRandomV9)
+add_test(NAME scit_native_tests COMMAND scit_native_tests --rest ${SCIT_SLOW_TESTS})
+foreach(part ${SCIT_SLOW_TESTS})
+    add_test(NAME scit_native_${part} COMMAND scit_native_tests ${part})
+endforeach()
+# v13: the co-op rules and the two-player network simulator, run as 32-bit like the proxy.
+add_test(NAME rust_coop COMMAND ${CARGO} test -p scit-coop -p scit-coop-sim --target ${SCIT_RUST_TARGET}
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+# Developer check, not in ctest (needs the game's fmod.dll and the player's scit-music folder).
+add_executable(music_probe tests/music_probe/main.cpp)
+target_link_libraries(music_probe PRIVATE scit_core)
+
+add_executable(d3d9_harness WIN32
+    tests/d3d9_harness/main.cpp
+)
+target_link_libraries(d3d9_harness PRIVATE scit_d3d9_proxy user32 gdi32)
+add_test(NAME d3d9_harness_headless COMMAND d3d9_harness --headless)
+
+# Offline Random chapter tool (never starts the game): generation checks, baker gate, previews.
+add_executable(scit_level_tool tools/level_tool.cpp)
+target_link_libraries(scit_level_tool PRIVATE scit_core)
+
+# v18.1: Santa's generated clips, drawn on the real model.
+add_executable(scit_anim_view tools/anim_view.cpp)
+target_link_libraries(scit_anim_view PRIVATE scit_core)
+
+# v54: the Blizzard mode's weapons as the player sees them.
+add_executable(scit_shooter_view tools/shooter_view.cpp)
+target_link_libraries(scit_shooter_view PRIVATE scit_core)
+
+# v9: builds level sets (v10: Hard chapters; Random off) in its own process, installed next to d3d9.dll as scit-levels.exe.
+add_executable(scit_random_builder tools/random_builder.cpp)
+target_link_libraries(scit_random_builder PRIVATE scit_random)
+set_target_properties(scit_random_builder PROPERTIES OUTPUT_NAME "scit-levels")
+scit_version_resource(scit_random_builder scit-levels.exe VFT_APP "SCIT HD Enhanced: builds the extra chapters")
+
+# v34: the installer, one program with d3d9.dll and scit-levels.exe inside.
+file(GLOB SCIT_CAROLS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/assets/carols/*.mid)   # tools/make_carols.py
+set(SCIT_SETUP_DLL ${CMAKE_BINARY_DIR}/d3d9.dll)
+set(SCIT_SETUP_LEVELS ${CMAKE_BINARY_DIR}/scit-levels.exe)
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/native/installer/setup.rc.in ${CMAKE_BINARY_DIR}/gen/setup.rc @ONLY)
+add_executable(scit_setup WIN32 native/installer/setup_window.cpp ${CMAKE_BINARY_DIR}/gen/setup.rc)
+set_source_files_properties(${CMAKE_BINARY_DIR}/gen/setup.rc PROPERTIES OBJECT_DEPENDS
+    "${SCIT_SETUP_DLL};${SCIT_SETUP_LEVELS};${CMAKE_CURRENT_SOURCE_DIR}/native/installer/setup.manifest;${SCIT_CAROLS}")
+add_dependencies(scit_setup scit_d3d9_proxy scit_random_builder)
+target_compile_definitions(scit_setup PRIVATE UNICODE _UNICODE)
+target_link_libraries(scit_setup PRIVATE scit_setup_core comctl32 shell32 ole32)
+target_link_options(scit_setup PRIVATE /MANIFEST:NO)
+set_target_properties(scit_setup PROPERTIES OUTPUT_NAME "SCIT-HD-Enhanced-Setup")
+scit_version_resource(scit_setup SCIT-HD-Enhanced-Setup.exe VFT_APP "SCIT HD Enhanced Setup")
+# v65: Blizzard's own installer: the same program and files, asking nothing about the platform mod.
+add_executable(scit_setup_blizzard WIN32 native/installer/setup_window.cpp ${CMAKE_BINARY_DIR}/gen/setup.rc)
+add_dependencies(scit_setup_blizzard scit_d3d9_proxy scit_random_builder)
+target_compile_definitions(scit_setup_blizzard PRIVATE UNICODE _UNICODE SCIT_SETUP_BLIZZARD)
+target_link_libraries(scit_setup_blizzard PRIVATE scit_setup_core comctl32 shell32 ole32)
+target_link_options(scit_setup_blizzard PRIVATE /MANIFEST:NO)
+set_target_properties(scit_setup_blizzard PROPERTIES OUTPUT_NAME "SCIT-Blizzard-Setup")
+scit_version_resource(scit_setup_blizzard SCIT-Blizzard-Setup.exe VFT_APP "SCIT Blizzard Setup")

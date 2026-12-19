@@ -1,0 +1,281 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace scit::core {
+
+enum class WindowMode {
+    Vanilla = 0,
+    Exclusive = 1,
+    Windowed = 2,
+    Borderless = 3,
+};
+
+enum class VSyncMode {
+    Vanilla = 0,
+    On = 1,
+    Off = 2,
+};
+
+enum class FramePacingMode {
+    Hybrid = 0,
+    Sleep = 1,
+    None = 2,
+};
+
+struct ModConfig {
+    // [General]
+    int schema_version = 2;
+    bool enabled = true;
+
+    // [Display]
+    WindowMode window_mode = WindowMode::Vanilla;
+    int monitor_index = 0;
+    int width = 0;
+    int height = 0;
+    int refresh_rate = 0;
+    VSyncMode vsync = VSyncMode::Vanilla;
+    bool high_dpi_aware = false;
+
+    // [Graphics]
+    int msaa_samples = -1; // -1 = vanilla
+    int anisotropy = -1;   // -1 = vanilla
+
+    // [Performance]
+    int fps_limit = 0; // 0 = disabled, [30..150] safe range
+    FramePacingMode frame_pacing = FramePacingMode::Hybrid;
+    bool show_fps_counter = false;
+    int hud_corner = 2;            // mod HUD pills: 0 top left, 1 top right, 2 bottom left, 3 bottom right
+    bool show_frametime_graph = false;
+
+    // [Camera]
+    bool camera_enabled = false;
+    float fov_degrees = 100.0f; // Vanilla global.txt CameraFOV = 100
+    bool ultrawide_aspect_fix = false;
+    bool camera_recenter_enabled = false;
+    std::string camera_recenter_key = "R";
+    float camera_smoothing = 0.0f; // 0.0 = vanilla (rigid follow), up to 1.0 = strong smoothing
+    float camera_distance = 1.0f;  // x the original (0, 3, -7) offset distance
+    float camera_height = 1.0f;    // x the original 3 m camera height
+
+    // [Controls]
+    bool controls_enabled = false;
+    float mouse_sensitivity = 1.0f;
+    float left_stick_deadzone = 0.15f;
+    float right_stick_deadzone = 0.15f;
+    float right_stick_sensitivity = 1.0f;
+    bool invert_camera_x = false;
+    bool invert_camera_y = false;
+    float rumble_scale = 1.0f;
+    std::vector<std::pair<int, int>> key_remaps;
+    std::vector<std::pair<uint16_t, uint16_t>> gamepad_button_remaps;
+
+    // [Gameplay] (All configurable; gameplay-altering ones trigger leaderboard guard)
+    bool gameplay_enabled = false;
+    bool jump_buffering = false;
+    int jump_buffer_ms = 120;
+    bool coyote_time_override = false;
+    int coyote_time_ms = 100; // Vanilla character.txt = 0.1s (100ms)
+    float air_control_scale = 1.0f;
+    float santa_speed = 1.0f;      // Santa-only turbo: run, turn, jump momentum (jump height unchanged)
+    // v21: one choice a move, the same in every mode (the Santa page).
+    int santa_dash = 0;            // RB / Left Shift: 0 off, 1 short + sprint while held, 2 long (as long as held)
+    int santa_ledge = 0;           // 0 off, 1 grab + climb, 2 full (hang, along the edge, leap, low blocks)
+    int santa_dash_style = 0;      // v23: from the ground 0 a hop (a jump as well), 1 along the ground
+    int santa_sack = 0;            // X / F: 0 off, 1 swipes, 2 three wide swings; both with the spin in the air
+    bool stomp_kills = false;      // landing on a creature defeats it and bounces Santa
+    bool gift_finder = false;      // LB / Tab: arrow + distance to an uncollected present
+    int gift_finder_mode = 0;      // 0 hidden first (lonely presents away from the trails), 1 nearest
+    bool checkpoint_travel = false; // Y / E at a reached checkpoint (or the level start): travel between them
+    // v20 creatures (Creatures page).
+    int creature_fight = 1;        // v24: 0 calm, 1 normal, 2 fierce (charges, combos, parried with a swing)
+    int creature_reach = 3;        // v26: Santa out of reach: 1 leap, 2 throw, 3 both, 0 wait
+    int creature_where = 0;        // 0 in Adventure, 1 in every mode
+    float creature_speed = 1.0f;   // 1 .. 1.75 x, every mode
+    int creature_sight = 1;        // 0 near, 1 normal, 2 far
+    int creature_attackers = 1;    // at once: 1, 2, 0 = all
+    int creature_tough = 0;        // more hits to defeat one, 0 .. 2
+    int creature_knock = 0;        // v37: their hits throw Santa back: 0 never off an edge, 1 off ledges too, 2 far
+    int creature_quick = 0;        // v37: shorter warnings and rests, 0 .. 2
+    int creature_damage = 1;       // v37: hearts a hit costs in Adventure, 1 .. 2
+    int creature_rush = 0;         // v38: runs at Santa that throw him: 0 off, 1 sometimes, 2 often
+    // v57 Blizzard, the first-person mode (native/shooter). Its own: no play style or preset of the platform game
+    // touches these, and they change nothing outside that mode.
+    int blizzard_level = 1;        // 0 easy, 1 normal, 2 hard: how the creatures fight and how hard they hit
+    int blizzard_weapon = 0;       // the weapon in the picture: 0 right, 1 middle, 2 not shown
+    bool blizzard_bob = true;      // it sways with his steps
+    bool blizzard_reload = true;   // v62: weapons have clips that are changed (R / X); off: one store, as before
+    bool blizzard_hop = true;      // jump held: the next hop at once, and speed gained in the air is kept
+    // v65: the weapon's own picture. Its lens in degrees from top to bottom (smaller: the weapon looks longer and nearer),
+    // where it is held beside its usual place in centimetres (right, up, away), and the hand it is held in.
+    float blizzard_gun_fov = 54.f;
+    float blizzard_gun_x = 0.f, blizzard_gun_y = 0.f, blizzard_gun_z = 0.f;
+    bool blizzard_left = false;
+    // v66: the crosshair. style 0 cross, 1 cross with a point, 2 point, 3 circle, 4 none; size, thickness and gap in
+    // pixels of a 1080-line picture; colour 0 cream, 1 white, 2 gold, 3 green, 4 red, 5 blue; alpha in percent.
+    int blizzard_cross_style = 1;
+    bool blizzard_cross_dynamic = true;   // opens with what the next shot may do; off: always the same
+    float blizzard_cross_size = 7.f, blizzard_cross_thick = 1.5f, blizzard_cross_gap = 4.f;
+    bool blizzard_cross_outline = true;
+    int blizzard_cross_colour = 0;
+    float blizzard_cross_alpha = 100.f;
+    // v67: how much show there is around a shot and a hit (0 full, 1 soft, 2 minimal), and the mode's own sounds:
+    // all of them, and its three groups on top (0 .. 1).
+    int blizzard_effects = 0;
+    int blizzard_parry_key = 0;   // v68: 0 E, 1 Q, 2 V, 3 middle mouse, 4 mouse 4, 5 mouse 5 (the pad: B)
+    float blizzard_snd_all = 1.f, blizzard_snd_weapons = 1.f, blizzard_snd_hits = 0.8f, blizzard_snd_pickups = 0.9f;
+    float blizzard_fov = 140.f;    // the view, as the game counts it (twice the angle from top to bottom)
+    int nightmare_hit = 0;         // v38 Nightmare: a hit costs 0 one heart, 1 two, 2 everything (True Nightmare)
+    bool ranks = false;            // v37: S to D at the exit, as a goal in Time Attack and under the levels
+    bool key_strafe = false;       // v45: A and D step sideways instead of turning (free_move goes first)
+    bool free_move = false;        // 3D analog movement: the stick points where Santa runs, relative to the camera
+    // Extra moves.
+    int exp_bunny_hop = 0;         // 0 off, 1 keep speed, 2 build speed
+    bool exp_wall_jump = false;    // wall jump + wall slide
+    bool exp_ground_pound = false; // B / Left Ctrl in the air
+    bool exp_super_bounce = false; // bounce kills: a timed jump bounces higher
+    bool exp_glide = false;        // hold jump while falling after the double jump
+    int exp_low_gravity = 0;       // 0 off, 1 moon (0.6x), 2 floaty (0.8x)
+    bool exp_slide = false;        // B / Left Ctrl on the ground: belly slide, faster down slopes, long jump
+    bool exp_wall_run = false;     // run along a wall in the air for a moment
+    bool pit_rescue = false;       // v17.1: back on the last safe ground instead of dying in a pit
+    int santa_anims = 0;           // Santa's own run, jump, idle...: 0 the game's, 1 Enhanced, 2 Enhanced as in v20 (before the new steps)
+    bool feet_ground = false;      // v22.1: his boots fit slopes and steps (looks only)
+    int suit_colour = 0;           // v17.1 Fun: 0 original, 1 green, 2 blue, 3 gold, 4 rainbow
+    bool present_combo = false;    // v17.1 Fun: presents in quick succession count up, with sparkles and jingles
+    // Game mode (Quick setup): 0 Original Game, 1 Creature Hunt, 2 Full Hunt, 3 Time Attack,
+    // 4 Adventure (v17.1).
+    int game_mode = 0;
+    // v64: which of the two mods is installed. 0 the platform mod and Blizzard, 1 the platform mod alone, 2 Blizzard alone: the
+    // original game with the fixes, and none of the platform mod's changes or menus. v65: not in the file: each mod has
+    // its own installer, and the game sees which is there by their lists (core/plugin_main.cpp).
+    int edition = 0;
+    float ta_target_factor = 1.0f; // Time Attack: x the computed target times (file only)
+    // v9 Random chapter: what "Random" in the chapter select plays (false: a new chapter, true: the last one again).
+    bool random_replay = false;
+    int  chapter_levels = 0;       // v28: what the chapter selection starts: 0 original, 1 Hard, 2 Remix, 3 Hard 2 (v30), 4 Homeward (v50)
+    bool chapter_tone = true;      // v29: Hard and Remix chapters have their own light, sky, fog and snowfall (false: the original level's)
+    bool hard_new = true;          // v27: the Hard list shows the new levels (false: Remix, the original levels made longer)
+    bool coop_loopback = false;    // v11: co-op with your own echo (developer test, not in the menu)
+    bool menu_tour = false;        // v16: photograph every Mod Options screen once (developer check)
+    bool coop_open = true;         // v16: friends may join me through Steam while I play alone
+    // v18 the co-op style (the leader's count for both) and the Team rules, each with its own switch.
+    int coop_style = 0;            // 0 Standard, 1 Team
+    int coop_bubble = 1;           // a fall puts Santa in a bubble: 0 off, 1 limited, 2 unlimited
+    int coop_bubble_limit = 3;     // limited: per level, both together (file only)
+    bool coop_bounce = true, coop_twins = true, coop_exit = true, coop_combo = true, coop_rank = true;
+    void ResetTeamRules() { coop_bubble = 1; coop_bubble_limit = 3; coop_bounce = coop_twins = coop_exit = coop_combo = coop_rank = true; }
+    bool coop_local = false;       // v15: co-op between two copies of the game on this PC (developer test)
+    float coop_partner_hue = 120.f; // v14: the partner Santa's suit, degrees from red (120 green, 240 blue)
+    bool ta_ghost = true;          // v10: Time Attack shows the level's best run as a ghost marker
+    std::string preset = "Classic"; // v21: the preset picked last; the menu shows what differs from it
+    bool AnyExtraMove() const {
+        return exp_bunny_hop || exp_wall_jump || exp_ground_pound || exp_super_bounce || exp_glide || exp_low_gravity ||
+               exp_slide || exp_wall_run;
+    }
+    bool AnyMove() const { return santa_dash || santa_ledge || santa_sack || AnyExtraMove(); }
+    bool present_tracker = false;
+    bool lock_cues = true;         // v19.1 Adventure: the marker, ring and warning of the lock-on
+    bool quick_restart_enabled = false;
+    std::string quick_restart_key = "F5";
+    bool practice_mode = false;
+    bool infinite_lives = false;
+
+    // [Audio]
+    float fx_volume = -1.0f;
+    float music_volume = -1.0f;
+    float interface_volume = -1.0f;
+    float ambient_volume = -1.0f;
+    float voices_volume = -1.0f;
+    int music_source = 0;          // 0 game OST, 1 classic, 2 classic + game, 3 Christmas MIDI, 4 everything, 5 custom, 6 carols by place (v52)
+    bool music_shuffle = true;     // random order (never the same track twice in a row)
+
+    // [Interface]
+    std::string overlay_hotkey = "F10";
+    bool overlay_start_open = false;
+    bool show_f10_hint = true;
+
+    // [Compatibility]
+    std::string dxvk_chain_dll;
+    bool pause_on_focus_loss = false;
+    bool confine_cursor = false;
+    bool block_background_cpu_spin = false;
+
+    // [Diagnostics]
+    std::string log_level = "info";
+    uint32_t max_log_bytes = 1048576;
+    bool crash_diagnostics = true;
+
+    // [Experimental]
+    bool allow_unverified_fps = false;
+};
+
+// The moves in force (none while the gameplay features are off).
+struct ActiveMoves {
+    int dash = 0, ledge = 0, sack = 0;
+    bool experimental = false;           // any move that needs the extra-move code
+    int exp_bunny_hop = 0, exp_low_gravity = 0;
+    bool exp_wall_jump = false, exp_ground_pound = false, exp_super_bounce = false, exp_glide = false;
+    bool exp_slide = false, exp_wall_run = false;
+};
+inline ActiveMoves ResolveMoves(const ModConfig& c) {
+    if (!c.gameplay_enabled) return {};
+    return { c.santa_dash, c.santa_ledge, c.santa_sack, c.santa_ledge || c.santa_sack || c.AnyExtraMove(), c.exp_bunny_hop, c.exp_low_gravity,
+             c.exp_wall_jump, c.exp_ground_pound, c.exp_super_bounce, c.exp_glide, c.exp_slide, c.exp_wall_run };
+}
+
+// v17.1 Adventure and v38 Nightmare: hearts, lock-on, pieces, creatures that fight.
+inline bool AdventureLike(int mode) { return mode == 4 || mode == 5; }
+inline bool Nightmare(const ModConfig& c) { return c.game_mode == 5; }
+inline bool BlizzardOnly(const ModConfig& c) { return c.edition == 2; }
+inline bool HasBlizzard(const ModConfig& c) { return c.edition != 1; }
+// v65: Blizzard's own settings, which it keeps in a file of its own.
+inline void CopyBlizzard(ModConfig& to, const ModConfig& from) {
+    to.blizzard_level = from.blizzard_level; to.blizzard_weapon = from.blizzard_weapon; to.blizzard_bob = from.blizzard_bob;
+    to.blizzard_reload = from.blizzard_reload; to.blizzard_hop = from.blizzard_hop; to.blizzard_fov = from.blizzard_fov;
+    to.blizzard_gun_fov = from.blizzard_gun_fov; to.blizzard_gun_x = from.blizzard_gun_x; to.blizzard_gun_y = from.blizzard_gun_y;
+    to.blizzard_gun_z = from.blizzard_gun_z; to.blizzard_left = from.blizzard_left;
+    to.blizzard_cross_style = from.blizzard_cross_style; to.blizzard_cross_dynamic = from.blizzard_cross_dynamic;
+    to.blizzard_cross_size = from.blizzard_cross_size; to.blizzard_cross_thick = from.blizzard_cross_thick; to.blizzard_cross_gap = from.blizzard_cross_gap;
+    to.blizzard_parry_key = from.blizzard_parry_key;
+    to.blizzard_effects = from.blizzard_effects; to.blizzard_snd_all = from.blizzard_snd_all; to.blizzard_snd_weapons = from.blizzard_snd_weapons;
+    to.blizzard_snd_hits = from.blizzard_snd_hits; to.blizzard_snd_pickups = from.blizzard_snd_pickups;
+    to.blizzard_cross_outline = from.blizzard_cross_outline; to.blizzard_cross_colour = from.blizzard_cross_colour; to.blizzard_cross_alpha = from.blizzard_cross_alpha;
+}
+// v38: what holds for the creatures right now: the settings, or Nightmare's own, or (playing together) the original game's.
+struct CreatureSet {
+    bool fights = false, fierce = false, nightmare = false;
+    int reach = 0, sight = 1, attackers = 1, tough = 0, knock = 0, quick = 0, damage = 1, rush = 0;   // rush 3: Nightmare
+    float speed = 1.f;
+};
+constexpr int kEveryHeart = 99;
+inline CreatureSet ResolveCreatures(const ModConfig& c, bool together) {
+    if (together) return {};
+    if (Nightmare(c)) return { true, true, true, 3, 2, 3, 0, 1, 3, c.nightmare_hit >= 2 ? kEveryHeart : c.nightmare_hit + 1, 3, 1.6f };
+    return { c.creature_fight != 0 && (c.creature_where == 1 || c.game_mode == 4), c.creature_fight == 2, false, c.creature_reach, c.creature_sight,
+             c.creature_attackers, c.creature_tough, c.creature_knock, c.creature_quick, c.creature_damage, c.creature_rush, c.creature_speed };
+}
+
+struct ConfigLoadResult {
+    ModConfig config;
+    bool loaded_from_file = false;
+    bool had_parse_errors = false;
+    std::vector<std::string> warnings;
+};
+
+ConfigLoadResult ParseConfigToml(const std::string& text);
+ConfigLoadResult LoadConfigFile(const std::wstring& path);
+bool SaveConfigFileAtomic(const std::wstring& path, const ModConfig& cfg);
+std::string SerializeConfigToml(const ModConfig& cfg);
+
+const char* WindowModeToString(WindowMode m);
+WindowMode ParseWindowMode(const std::string& s, bool* ok = nullptr);
+const char* VSyncModeToString(VSyncMode v);
+VSyncMode ParseVSyncMode(const std::string& s, bool* ok = nullptr);
+const char* FramePacingToString(FramePacingMode p);
+FramePacingMode ParseFramePacing(const std::string& s, bool* ok = nullptr);
+
+} // namespace scit::core
