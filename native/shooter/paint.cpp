@@ -149,7 +149,7 @@ void Make(Mat m, std::vector<uint32_t>& out) {
             case kGlove: {  // v64: a white knitted glove: fine ribs, soft, the stitches only just seen
                 const float n = 10.f, cu = u * n, fu = cu - std::floor(cu), rib = std::sin(fu * 3.14159f);
                 const float st = std::sin((v * 14.f - .85f * std::abs(fu - .5f)) * 6.28318f) * 0.5f + 0.5f;
-                px = Grey(0.375f + 0.12f * rib + 0.105f * st * rib + 0.07f * Cloud(u, v, 5, 5, 3, 91) + 0.03f * Noise(u * 64.f, v * 64.f, 64, 64, 92), 1.f, 0.995f, 0.97f);
+                px = Grey(0.47f + 0.048f * rib + 0.045f * st * rib + 0.055f * Cloud(u, v, 5, 5, 3, 91) + 0.03f * Noise(u * 64.f, v * 64.f, 64, 64, 92), 1.f, 0.995f, 0.97f);
                 break;
             }
             case kSack: {   // coarse cloth: threads over and under

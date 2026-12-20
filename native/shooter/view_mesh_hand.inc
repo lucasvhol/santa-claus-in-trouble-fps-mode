@@ -23,8 +23,8 @@ constexpr float kKnuckleZ = 0.084f;                                  // wrist to
 constexpr float kFingerX[4] = { -0.0285f, -0.0095f, 0.0095f, 0.0275f };   // index .. little finger
 constexpr float kFingerLen[4] = { 0.96f, 1.f, 0.95f, 0.80f };
 constexpr float kBone[3] = { 0.033f, 0.023f, 0.019f };
-constexpr float kFingerR = 0.0124f, kWristR = 0.0250f, kPalmY = -0.0150f;   // kPalmY: where the palm's skin is
-constexpr uint32_t kKnit = 0xFFE9E4D8u;
+constexpr float kFingerR = 0.0146f, kWristR = 0.0280f, kPalmY = -0.0150f;   // kPalmY: where the palm's skin is
+constexpr uint32_t kKnit = 0xFFFFF2D9u;
 
 // How a hand is closed.
 struct Pose {
@@ -99,14 +99,21 @@ inline Mesh Make(const Pose& pose) {
     // The palm: broad and thick, the heel of the hand toward the wrist, a ridge where the knuckles are.
     Capsule(m, { -0.012f, -0.002f, 0.030f }, { -0.014f, -0.001f, 0.070f }, 0.0230f, 0.0215f, kKnit, { 0, 1, 0 }, 0.62f);
     Capsule(m, { 0.012f, -0.002f, 0.030f }, { 0.014f, -0.001f, 0.070f }, 0.0230f, 0.0205f, kKnit, { 0, 1, 0 }, 0.62f);
-    Capsule(m, { kFingerX[0], 0.f, kKnuckleZ }, { kFingerX[3], 0.f, kKnuckleZ - 0.004f }, 0.0125f, 0.0115f, kKnit);
+    Capsule(m, { kFingerX[0], 0.f, kKnuckleZ }, { kFingerX[3], 0.f, kKnuckleZ - 0.004f }, 0.0165f, 0.0155f, kKnit);
     Capsule(m, { -0.024f, -0.010f, 0.028f }, { -0.030f, -0.012f, 0.050f }, 0.0170f, 0.0150f, kKnit);                 // the ball of the thumb
     // The glove's own knitted wrist: this is where the fur cuff sits.
     Capsule(m, { 0.f, 0.f, -0.020f }, { 0.f, 0.f, 0.016f }, kWristR, kWristR * 0.98f, 0xFFD9D3C6u, { 0, 1, 0 }, 0.86f);
-    // Raised piping along the back of the mitten, following the two palm lobes.
-    for (float side : {-1.f, 1.f}) {
-        Capsule(m, {side*.012f,.0124f,.031f}, {side*.014f,.0120f,.069f},
-                .00135f,.0011f,0xfff9f4e7u);
+    // A single padded back bridges the palm seams. The palm side stays clear of the grip.
+    Capsule(m, {-.009f,.005f,.053f}, {.009f,.005f,.053f}, .035f,.035f,kKnit,{0,1,0},.49f);
+    // Cranberry wool patch with an embroidered six-point snowflake.
+    Capsule(m, {-.003f,.021f,.054f}, {.003f,.021f,.054f}, .016f,.016f,0xffbf2135u,{0,1,0},.17f);
+    for (int i=0; i<6; ++i) {
+        const float a = float(i)*kPi/3.f;
+        const V3 d{std::sin(a),0,std::cos(a)}, side{d.z,0,-d.x};
+        const V3 c{0,.024f,.054f};
+        Capsule(m,c,c+d*.012f,.0013f,.001f,0xfffff7ddu);
+        for(float sign : {-1.f,1.f})
+            Capsule(m,c+d*.006f,c+d*.009f+side*(sign*.0035f),.001f,.0009f,0xfffff7ddu);
     }
     // The fingers: each bone in turn is laid against the rod. In the plane a finger bends in (z along the hand, y
     // through it) the rod is a circle, made larger by half a finger's thickness: a bone runs from its joint along the
@@ -129,7 +136,7 @@ inline Mesh Make(const Pose& pose) {
             want = std::clamp(want, bend, bend + (b == 0 ? 95.f : 105.f) * kRad);   // a joint bends one way, and so far
             bend = want;
             V3 to{ at.x + std::sin(fan) * len, at.y - std::sin(bend) * len, at.z + std::cos(bend) * len };
-            const float ra = r0 * (1.f - 0.05f * float(b)), rb = r0 * (1.f - 0.05f * float(b + 1));
+            const float ra = r0 * (1.f - 0.022f * float(b)), rb = r0 * (1.f - 0.022f * float(b + 1));
             Capsule(m, at, to, ra, rb, kKnit);
             at = to;
         }
@@ -138,8 +145,8 @@ inline Mesh Make(const Pose& pose) {
     {
         V3 at{ -0.034f, -0.012f, 0.046f };
         const V3 a1 = at + Unit(pose.thumb1) * 0.032f, a2 = a1 + Unit(pose.thumb2) * 0.026f;
-        Capsule(m, at, a1, 0.0140f, 0.0130f, kKnit);
-        Capsule(m, a1, a2, 0.0130f, 0.0116f, kKnit);
+        Capsule(m, at, a1, 0.0165f, 0.0157f, kKnit);
+        Capsule(m, a1, a2, 0.0157f, 0.0148f, kKnit);
     }
     return m;
 }
