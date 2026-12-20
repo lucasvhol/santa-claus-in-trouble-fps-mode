@@ -4453,6 +4453,20 @@ static int TestShooter() {
         }
     }
     for (int gun=0; gun<int(sm::Gun::Count); ++gun) {
+        const auto& model=vm::Weapon(sm::Gun(gun));
+        int mittens=0;
+        for (const auto& part : model.parts) {
+            CHECK(part.v.size()<65536);
+            if (!part.arm) continue;
+            ++mittens;
+            CHECK(!part.v.empty() && !part.ix.empty());
+            for (const auto& v : part.v) {
+                const float norm=v.n[0]*v.n[0]+v.n[1]*v.n[1]+v.n[2]*v.n[2];
+                CHECK(norm>.98f && norm<1.02f);
+            }
+            for (auto index : part.ix) CHECK(index<part.v.size());
+        }
+        CHECK(mittens>0);
         vm::Anim action;
         action.shot = .04f;
         action.shots = 1;

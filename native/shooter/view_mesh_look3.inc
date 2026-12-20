@@ -615,6 +615,29 @@ Model Star() {
 
 // Workshop shells. Locations are in grip space, before hand and camera transforms.
 namespace workshop {
+// Enamel ribbon with rolled gilt edges and a narrow contrasting thread.
+// The taper follows the underlying turned part, including the ends of the stock.
+void Ribbon(Maker m,float y,float start,float end,float r0,float r1,float turns,
+            uint32_t body,uint32_t thread,float phase=0.f) {
+    constexpr float offsets[]={-.59f,-.53f,-.34f,-.25f,.52f,.59f};
+    constexpr float height[]={0,.00065f,.00032f,.00032f,.00065f,0};
+    const uint32_t colors[]={0xffffcc6c,body,thread,body,0xffefb34e};
+    const int steps=std::max(12,int(std::abs(turns)*28));
+    for(int j=0;j<5;++j) {
+        for(int i=0;i<=steps;++i) {
+            const float t=float(i)/steps, z=start+(end-start)*t;
+            for(int k=j;k<=j+1;++k) {
+                const float a=phase+2*kPi*turns*t+offsets[k];
+                const float radius=r0+(r1-r0)*t+height[k];
+                const float n[]={std::cos(a),std::sin(a),(r0-r1)/(end-start)};
+                const float point[]={radius*n[0],y+radius*n[1],z};
+                const uint16_t v=m.Add(point,n,colors[j]);
+                if(i && k==j+1) m.Quad(v-3,v-2,v,v-1);
+            }
+        }
+    }
+}
+
 void Shape(Model& model, math::Gun gun) {
     constexpr uint32_t cranberry=0xffb92d38, pine=0xff126451, cream=0xffffedc8,
         honey=0xffdf9844, gold=0xffffc759, navy=0xff293563, cherry=0xff792931,
@@ -635,12 +658,50 @@ void Shape(Model& model, math::Gun gun) {
         for (int i=0;i<count;++i)
             wool.Ball(x,y+.002f*std::sin(float(i)*2),z+step*i,.010f,.008f,.013f,snow,10,6);
     };
+    // Inlaid stars follow the side of each housing instead of floating above it.
+    const auto rosette=[&](float x,float y,float z,float radius,uint32_t enamel) {
+        Maker rim{brass.part,Mul(Move(x,y,z),RotY(x<0?90.f:-90.f))};
+        Maker face{coat.part,rim.at};
+        face.Bar(0,0,-.001f,.001f,radius,radius,enamel,24);
+        rim.Ring(0,0,-.001f,radius,.0011f,gold,24,6);
+        rim.Star(0,0,-.00125f,radius*.86f,radius*.32f,8,cream,gold,kPi*.25f);
+        face.Ball(0,0,-.002f,radius*.22f,radius*.22f,.0015f,cranberry,10,6);
+    };
     switch(gun) {
     case math::Gun::Sack: break;
-    case math::Gun::Pistol: break;
+    case math::Gun::Pistol: {
+        // A coiled peppermint tip and a parcel ribbon carried by the slide.
+        Ribbon(coat,.033f,.143f,.235f,.01495f,.01495f,2.25f,cranberry,cream);
+        Maker foil=kit(paint::kMetal,kSlide), enamel=kit(paint::kLacquer,kSlide);
+        for(float side:{-1.f,1.f}) {
+            foil.Bar(side*.009f,.047f,-.051f,.105f,.0012f,.0012f,gold,10);
+            for(int j=0;j<7;++j)
+                foil.Ball(side*.0138f,.042f,-.017f+.014f*j,.0012f,.0012f,.0012f,cream,8,4);
+        }
+        enamel.RBox(0,.048f,.019f,.0045f,.001f,.066f,.0008f,pine);
+        foil.RBox(0,.049f,.019f,.0007f,.0004f,.066f,.00035f,gold);
+        for(int j=0;j<5;++j)
+            enamel.Ball(0,.050f,-.030f+.022f*j,.002f,.0013f,.002f,j%2?cream:cranberry,10,5);
+        foil.Ring(0,.033f,-.061f,.0075f,.0007f,gold,24,5);
+        break;
+    }
     case math::Gun::Smg:
         wood.RBox(0,.026f,.013f,.031f,.036f,.072f,.022f,honey);
         coat.RBox(0,.032f,.012f,.033f,.027f,.066f,.017f,pine);
+        // Striped spindle inside the key, gilded stops and an ivory chapter ring.
+        {
+            Maker spindle{coat.part,Mul(Move(0,.030f,-.110f),RotX(-4.f))};
+            Ribbon(spindle,-.004f,-.112f,-.012f,.0186f,.0136f,2.25f,cranberry,cream);
+            Maker edge{brass.part,spindle.at};
+            for(float z:{-.113f,-.109f,-.014f,-.010f})
+                edge.Ring(0,-.004f,z,.0136f-.05f*(z+.012f),.00125f,gold,24,6);
+        }
+        for(int j=0;j<12;++j) {
+            const float a=j*kPi/6;
+            Maker mark{brass.part,Mul(Move(0,.032f,-.067f),RotZ(j*30.f))};
+            mark.RBox(0,.018f,0,.0011f,j%3?.0018f:.003f,.001f,.0007f,cream);
+            coat.Ball(.026f*std::cos(a),.032f+.026f*std::sin(a),-.055f,.0025f,.0025f,.0025f,j%3?gold:cranberry,8,5);
+        }
         // Scalloped clockwork housing and a moving enamel dial.
         for(int j=0;j<10;++j) {
             const float a=j*.6283185f;
@@ -682,6 +743,14 @@ void Shape(Model& model, math::Gun gun) {
             moving.Ball(side*.029f,.005f,-.120f,.011f,.013f,.011f,gold);
             moving.Ball(side*.029f,-.008f,-.120f,.004f,.004f,.004f,cherry);
         }
+        // The sleigh bells sway with the runners. A dark slit reads at first-person scale.
+        for(float side:{-1.f,1.f}) {
+            moving.Ring(side*.029f,.004f,-.120f,.0115f,.00145f,honey,20,5);
+            moving.Ball(side*.029f,.002f,-.131f,.003f,.003f,.0014f,0xff50222b,10,5);
+            moving.RBox(side*.029f,-.002f,-.130f,.0008f,.0045f,.001f,.0007f,cherry);
+            for(int i=0;i<4;++i)
+                rosette(side*.016f,.021f,.065f+.031f*i,.0055f,pine);
+        }
         // Painted parcel tied down on the sleigh bed.
         coat.RBox(0,.048f,-.096f,.020f,.013f,.024f,.005f,cranberry);
         brass.RBox(0,.048f,-.096f,.004f,.014f,.025f,.003f,gold);
@@ -690,6 +759,22 @@ void Shape(Model& model, math::Gun gun) {
         badge(.018f,-.149f,.019f,pine);
         break;
     case math::Gun::Shotgun:
+        // A gingerbread mantel with piped icing, gumdrops and a fir garland.
+        for(float side:{-1.f,1.f}) {
+            brass.Bar(side*.044f,.075f,-.058f,.082f,.0018f,.0018f,gold,10);
+            for(int i=0;i<9;++i) {
+                const float z=-.052f+.016f*i;
+                coat.Ball(side*.039f,.068f-.005f*std::sin(i*.7854f),z,.005f,.006f,.012f,
+                          i%2?pine:0xff23865b,10,5);
+                coat.Ball(side*.043f,.068f-.005f*std::sin(i*.7854f),z,.0035f,.0035f,.0035f,
+                          i%3?cranberry:cream,8,5);
+            }
+            rosette(side*.038f,.036f,.014f,.012f,pine);
+        }
+        for(int i=0;i<5;++i) {
+            coat.Ball(.015f*(i-2),.082f,-.056f,.006f,.006f,.006f,i%2?pine:cranberry,12,6);
+            brass.Ball(.015f*(i-2),.085f,-.061f,.0015f,.0015f,.001f,cream,8,4);
+        }
         wood.RBox(0,.036f,.012f,.034f,.037f,.063f,.009f,cherry);
         for(float side : {-1.f,1.f}) {
             for(int row=0;row<3;++row) for(int j=0;j<3;++j)
@@ -711,6 +796,17 @@ void Shape(Model& model, math::Gun gun) {
                 crystal.Bar(0,0,0,.052f-.006f*n,.010f,.0005f,n%2?sky:snow,6);
             }
         }
+        // Twisted frost around the scope, with a cut sapphire bezel.
+        Ribbon(coat,.093f,-.041f,.174f,.0144f,.0144f,3.f,navy,sky);
+        for(float z:{-.042f,.175f})
+            brass.Ring(0,.093f,z,.0144f,.0016f,cream,24,6);
+        for(int j=0;j<16;++j) {
+            const float a=j*kPi/8;
+            glass.Ball(.022f*std::cos(a),.093f+.022f*std::sin(a),-.127f,
+                       .0027f,.0027f,.0024f,j%4?sky:snow,8,4);
+        }
+        for(float side:{-1.f,1.f}) for(int j=0;j<4;++j)
+            rosette(side*.026f,.023f,-.068f+.036f*j,.008f,navy);
         glass.Ball(0,.093f,-.101f,.025f,.025f,.030f,0xff407699,24,12);
         brass.Ring(0,.093f,-.127f,.020f,.003f,cream,24);
         // A little snowbound fir framed by the scope. Flakes move independently.
@@ -733,6 +829,18 @@ void Shape(Model& model, math::Gun gun) {
             for(int n=0;n<4;++n)
                 wool.Ball(side*.042f,.044f,-.069f+.016f*n,.005f,.014f,.006f,cream,8,5);
         }
+        // Nutcracker tunic with double piping, frogging and a lacquered sash.
+        for(float side:{-1.f,1.f}) {
+            for(float y:{.016f,.059f})
+                brass.Bar(side*.033f,y,-.092f,-.018f,.0018f,.0018f,gold,12);
+            for(int j=0;j<3;++j) {
+                const float z=-.084f+.024f*j;
+                Maker braid{brass.part,Mul(Move(side*.034f,.030f,z),RotY(90.f))};
+                braid.Ring(0,0,0,.008f,.0014f,gold,18,5);
+                braid.Ball(0,0,0,.004f,.004f,.003f,cream,8,5);
+            }
+        }
+        Ribbon(coat,.040f,.116f,.256f,.0445f,.0445f,1.25f,pine,cream);
         // Ribboned crown and a working miniature ornament wheel.
         for(int j=-2;j<=2;++j) {
             const float h=.009f+.003f*(2-std::abs(j));
@@ -749,6 +857,19 @@ void Shape(Model& model, math::Gun gun) {
         moving.Star(0,.041f,-.118f,.014f,.008f,8,cream,gold);
         break;
     case math::Gun::Star:
+        // A winding constellation on the telescope, capped with a ruby eyepiece.
+        for(int i=0;i<3;++i) {
+            const float r=.0485f+.0056f*i;
+            Ribbon(coat,.042f,.122f+.107f*i,.204f+.107f*i,r,r,.62f,0xff47337e,gold,i*2.f);
+            for(int j=0;j<7;++j) {
+                const float a=.4f*j+i;
+                brass.Ball(-r*std::cos(a),.042f+r*std::sin(a),.129f+.107f*i+.011f*j,
+                           .0018f,.0018f,.0018f,j%3?cream:sky,8,4);
+            }
+        }
+        brass.Ring(0,.030f,-.150f,.011f,.002f,gold,24,6);
+        glass.Ball(0,.030f,-.150f,.0105f,.0105f,.0045f,0xffa11b45,20,10);
+        brass.Star(0,.030f,-.1547f,.006f,.0022f,4,cream,gold);
         coat.Ball(0,.041f,-.014f,.049f,.052f,.077f,navy,24,14);
         for(int j=0;j<2;++j) {
             Maker orbit=kit(paint::kMetal,kTrim,Mul(Move(0,.041f,-.014f),RotY(j?42.f:-42.f)));
