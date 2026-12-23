@@ -82,6 +82,57 @@ bool MeshBounds(const std::string& crf, float scaling, Box& b) {
     return true;
 }
 
+// The edges of a mesh that lie at its lowest end and carry something above them.
+void MeshFoot(const std::string& d, float scaling, std::vector<Edge>& foot) {
+    const auto u32 = [&](size_t at) { uint32_t v = 0; if (at + 4 <= d.size()) memcpy(&v, d.data() + at, 4); return v; };
+    static const uint8_t kTail[8] = { 0x21, 0x80, 0x01, 0x0C, 0x20, 0, 0, 0 };
+    struct Part { std::vector<Vec3> at; std::vector<float> light; size_t corners, triangles; };
+    std::vector<Part> parts;
+    float low = 1e9f, high = -1e9f;
+    size_t from = 0x34;
+    for (uint32_t k = 0, all = u32(0x18); k < all && k < 40; ++k) {
+        bool found = false;
+        for (size_t q = from; q < from + 600 && q + 8 < d.size(); ++q) {
+            const size_t nv = u32(q), nt = u32(q + 4), v = q + 17 + nt * 6;
+            if (!nv || nv > 65000 || !nt || nt > 65000 || v + nv * 40 > d.size() || memcmp(d.data() + v - 8, kTail, 8) != 0) continue;
+            Part a{ std::vector<Vec3>(nv), std::vector<float>(nv * 2), q + 8, nt };
+            memcpy(a.light.data(), d.data() + v + nv * 32 + 8 <= d.data() + d.size() - nv * 8 ? d.data() + v + nv * 32 + 8 : d.data() + v, nv * 8);
+            for (size_t i = 0; i < nv; ++i) {
+                memcpy(&a.at[i], d.data() + v + i * 32, 12);
+                low = std::min(low, a.at[i].y); high = std::max(high, a.at[i].y);
+            }
+            parts.push_back(std::move(a));
+            from = v + nv * 40;
+            found = true;
+            break;
+        }
+        if (!found) break;
+    }
+    const float still = low + 0.02f * (high - low);
+    for (size_t part = 0; part < parts.size(); ++part) {
+        const Part& a = parts[part];
+        for (size_t t = 0; t < a.triangles; ++t) {
+            uint16_t c[3];
+            memcpy(c, d.data() + a.corners + t * 6, 6);
+            if (c[0] >= a.at.size() || c[1] >= a.at.size() || c[2] >= a.at.size()) continue;
+            for (int k = 0; k < 3; ++k) {
+                const Vec3 &p = a.at[c[k]], &q = a.at[c[(k + 1) % 3]];
+                if (p.y > still || q.y > still || a.at[c[(k + 2) % 3]].y <= still || std::hypot(p.x - q.x, p.z - q.z) * scaling < 0.02f) continue;
+                Edge e{ p.x * scaling, p.z * scaling, q.x * scaling, q.z * scaling, int(part) };
+                // 0.2 m up from it, and as far in from its ends: the lightmap is blurred at the borders of its squares.
+                const uint16_t r = c[(k + 2) % 3];
+                const float up = std::min(0.4f, 0.2f / std::max(0.01f, (a.at[r].y - low) * scaling)), in = std::min(0.4f, 0.2f / (std::hypot(p.x - q.x, p.z - q.z) * scaling));
+                const auto at = [&](float t, int j) {
+                    const float along = a.light[c[k] * 2u + j] * (1.f - t) + a.light[c[(k + 1) % 3] * 2u + j] * t;
+                    return along + (a.light[r * 2u + j] - along) * up;
+                };
+                e.au = at(in, 0); e.av = at(in, 1); e.bu = at(1.f - in, 0); e.bv = at(1.f - in, 1);
+                foot.push_back(e);
+            }
+        }
+    }
+}
+
 constexpr float kCell = 6.f;
 
 Vec3 Centre(const Rect& r) { return {(r.x0 + r.x1) * 0.5f, r.y1, (r.z0 + r.z1) * 0.5f}; }
@@ -143,6 +194,8 @@ Elements LoadElements(const std::string& text, const std::string& physicsText, c
             std::string name = info.resource, crf;
             std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return char(tolower(c)); });
             if (readMesh("assets/" + name, crf)) info.hasVisual = MeshBounds(crf, info.scaling, info.visual);
+            if (info.hasVisual) for (const char* with : { "Wall_", "BuildWall_", "House_", "Kamin", "Castle_", "Tower_", "Candy_Cane_Tall", "Candle_Tall", "Toadstool" })
+                if (info.name.rfind(with, 0) == 0) { MeshFoot(crf, info.scaling, info.foot); break; }
         }
         // Floors and walls without a physics body collide with their mesh (tree tops, wall ends): a
         // cylinder of the element's Radius when it has one, else the mesh bounds.
@@ -182,6 +235,35 @@ Elements LoadElements(const std::string& text, const std::string& physicsText, c
         e.info[id] = std::move(info);
     }
     return e;
+}
+
+void PlanShapes(Elements& el) {
+    // v32: the shapes of round pieces, for plans. Physics capsules lie along the mesh (levelwalk takes them as upright), and
+    // only the middle of a round top is good to stand on.
+    for (auto& [id, e] : el.info) {
+        const std::string& n = e.name;
+        if (n == "Torch" || n == "Smoke" || n == "Danger_A" || n == "Danger_B" || n == "Mushroom_Tree" || n == "DECO_Santa_Claus") {
+            e.boxes.clear();
+            continue;
+        }
+        const bool large = n.rfind("Capsule_Large_", 0) == 0;
+        if (large || n.rfind("Capsule_A_", 0) == 0 || n.rfind("Capsule_B_", 0) == 0) {
+            const char size = n[large ? 14 : 8];
+            const float r = large ? 3.05f : 1.55f, half = r + (size == 'A' ? 3.f : size == 'B' ? 6.f : 9.f) - (large ? 1.5f : 0.7f), wide = large ? 1.6f : 0.9f;
+            const bool x = n.size() > 2 && n.compare(n.size() - 2, 2, "_X") == 0;
+            e.boxes = { { 0, 0, x ? half : wide, x ? wide : half, -r, r } };
+        } else if (n == "Capsule_End" || n == "Capsule_Length_A" || n == "Capsule_Length_B" || n == "Capsule_Single") e.boxes = { { 0, 0, 1.5f, 1.5f, -2.8f, 0.f } };
+        else if (n.rfind("Cogwheel", 0) == 0) {
+            const float r = n.find("Little") != std::string::npos ? 3.9f : 7.7f, thick = r * 0.2f;
+            const bool x = n.compare(n.size() - 2, 2, "_X") == 0;
+            e.boxes = { { 0, 0, x ? thick : r, x ? r : thick, -r, r } };
+        }
+        else if (n == "Carousel") e.boxes = { { 0, 0, 4.6f, 4.6f, -0.85f, 0.f } };
+        else if (n == "Mushroom_Ice_A") e.boxes = { { 0, 0, 1.7f, 1.7f, 0.f, 3.1f } };
+        else if (n == "Mushroom_Ice_B") e.boxes = { { 0, 0, 2.7f, 2.7f, 0.f, 4.7f } };
+        else if (n == "Mushroom_Ice_C") e.boxes = { { 0, 0, 3.6f, 3.6f, 0.f, 6.4f } };
+        else if (n == "Mushroom_Ice_D") e.boxes = { { 0, 0, 6.f, 6.f, 0.f, 10.4f } };
+    }
 }
 
 void BoxesAt(const ElementInfo& e, const Record& r, Vec3 p, bool visual, std::vector<Rect>& out) {
@@ -315,6 +397,12 @@ template <class F> void Graph::Linked(int node, F&& f) const {
         auto n = recordNodes_.find(rec);
         if (n != recordNodes_.end()) for (int id : n->second) f(id);
     }
+}
+
+void Graph::EachNext(int node, const std::function<void(int)>& f) const {
+    const Node& a = nodes_[size_t(node)];
+    Candidates(a, lim_.gap + 4.f, [&](int v) { if (v != node && CanReach(a, nodes_[size_t(v)])) f(v); });
+    Linked(node, [&](int v) { f(v); });
 }
 
 float Graph::Need(const Node& a, const Node& b) const {

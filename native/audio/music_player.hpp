@@ -1,5 +1,5 @@
 #pragma once
-// Soundtrack choice: the game's own OST, the classic 2002 tracks, both, Christmas MIDIs, a custom folder, or the mod's carols by place.
+// Soundtrack choice: the game's own OST, the classic 2002 tracks, both, Christmas MIDIs, a custom folder, or one of the mod's own three, with a piece for every level.
 //
 // The game plays its music through one FMOD channel group named "playlist" (0x514A90): it stops the group,
 // then plays every stream loaded from audio/music/*.mp3 into it (paused, delayed back to back, then unpaused).
@@ -24,16 +24,22 @@
 namespace scit::audio::music {
 
 enum Source : int {
-    kGame = 0,           // the game's own soundtrack (unchanged)
-    kClassic = 1,        // the original 2002 tracks
-    kClassicAndGame = 2, // both, alternating
-    kMidi = 3,           // Christmas MIDIs (FMOD's MIDI player with Windows' gm.dls)
-    kEverything = 4,     // all of the above
-    kCustom = 5,         // any mp3 / ogg / wav / flac / mid in the custom folder
-    kCarols = 6,         // v52: the mod's own carols, one for the menus and one for every level (carol_places.hpp)
-    kWinter = 7,         // v69: the same carols, slow and sad (carol_places.hpp)
-    kSourceCount
+    kGame = 0,           // Original OST (the Steam game's shipped soundtrack)
+    kClassic = 1,        // Classic 2002 OST
+    kClassicAndGame = 2, // Classic + Original OST
+    kMidi = 3,           // Christmas MIDI (scit-music\midi, falls back to carols\)
+    kEverything = 4,     // All of the above
+    kCustom = 5,         // Custom folder (mp3 / ogg / wav / flac / mid)
+    kCarols = 6,         // Starlight (this and the next two: tools/make_music.py)
+    kWinter = 7,         // Nocturne
+    kFireside = 8,       // Fireside
+    kSourceCount,
+    // The Definitive edition. There kGame is each game's own music: the HD game's, the tune of 2002 in its levels, Rosso's in his.
+    kRosso = kSourceCount,  // Rosso's music (scit-music\rosso)
+    kHdGame                 // the HD game's everywhere
 };
+
+inline bool IsCuratedCarol(int source) { return source == kCarols || source == kWinter || source == kFireside; }
 
 // DllMain and plugin init (like AudioMixer): patches the exe's import slots once fmod is bound.
 void InstallEarly();
@@ -43,12 +49,16 @@ void InstallLate();
 void ArmPitch(float pitch);
 bool DisarmPitch();
 
-// For the menu: "Classic (3 tracks)" etc. and the number of files found per folder.
+// For the menu: "Classic (3 tracks)" etc. and preview/status helpers.
 int TrackCount(int source);
 std::wstring MusicFolder();
 void Browse(int direction);
 void EndPreview();
+bool IsPreviewing();
+void RestartTrack();
 std::wstring TrackTitle();
+std::wstring TrackContext();
+bool PreviewIndex(int& at, int& total);
 
 // A stand-in for FMOD and the game, so the whole path can be tested (tests/native_tests).
 struct TestHooks {
@@ -57,7 +67,8 @@ struct TestHooks {
     bool (*level)();
     std::vector<Track> classic, midi;
     bool threads = false;   // music_probe: close on another thread, as in the game
-    CarolPlace (*place)() = nullptr;   // v52: where the game is, for Carols
+    CarolPlace (*place)() = nullptr;   // where the game is, for the mod's own soundtracks
+    uintptr_t makeDsp = 0, setDsp = 0, addDsp = 0, removeDsp = 0, releaseDsp = 0;   // the hall
 };
 void UseForTests(const TestHooks& t);
 int TestCreate(void* system, const char* name, void** sound);

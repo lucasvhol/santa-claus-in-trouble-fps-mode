@@ -1,5 +1,6 @@
 // v9 Random chapter, the game side. See random_chapter.hpp.
 #include "gameplay/random_chapter.hpp"
+#include "gameplay/looks.hpp"
 #include "core/config.hpp"
 #include "core/plugin_main.hpp"
 #include "diagnostics/logger.hpp"
@@ -61,6 +62,8 @@ struct Info {
     std::string tag;   // the pages' name suffix (lmaps_601_00_<tag>), empty: plain names
     int hard = 0;      // v10: Hard chapter 1-5 (0 = a Random chapter)
     int version = 0;   // v10: Hard design version it was built with
+    int crowd = 0;     // the first-person mode's own files are with it (random/blueprint_crowd.inc)
+    bool fps = false;  // in bin_win32\\levels: those are the ones in place
 };
 bool ReadInfo(const std::wstring& path, Info& out) {
     std::ifstream in(path);
@@ -75,6 +78,8 @@ bool ReadInfo(const std::wstring& path, Info& out) {
         else if (key == "tag") ss >> out.tag;
         else if (key == "hard") ss >> out.hard;
         else if (key == "version") ss >> out.version;
+        else if (key == "crowd") ss >> out.crowd;
+        else if (key == "fps") out.fps = true;
         else if (key == "route") {
             int n = 0;
             float m = 0;
@@ -98,6 +103,7 @@ double g_procStart = 0.0, g_retryAt = 0.0, g_lastNow = 0.0;
 int g_fails = 0;
 bool g_ready = false;        // a chapter waits in random_next
 bool g_noBuilder = false;
+bool g_oldBuilder = false;   // v95: scit-levels.exe builds chapters of another version than this DLL's
 Info g_current;              // the chapter in bin_win32\levels
 std::string g_notice;
 double g_noticeUntil = 0.0;
@@ -105,24 +111,35 @@ bool g_skipPending = false;
 bool g_hardReady[scit::random::kHardIds] = {};   // v10: bin_win32\hard\<id> holds that chapter, current version
 int g_building = 0;          // the Hard chapter being built (0: none / a Random chapter)
 int g_want = 0;              // a Hard chapter the player picked before it was ready: built first
+bool g_ownPieces = false;    // the pieces of our own are where the game reads them (importer/own_models.hpp): the Advent levels are made of them
+// The first-person mode alone plays the mod's own levels with a few creatures more where there are few.
+bool Crowded(int c) { return (scit::random::IsAdvent(c) || scit::random::IsHome(c)) && core::BlizzardOnly(core::PluginMain::Instance().GetConfig()); }
 bool HardOk(int c) {
     Info i;
-    return ReadInfo(HardDir(c) + L"\\chapter.txt", i) && i.hard == c && i.version == scit::random::HardVersionOf(c) &&
-           Exists(HardDir(c) + L"\\levels\\601.dat");
+    if (scit::random::OfOwnPieces(c) && !g_ownPieces) return false;
+    return ReadInfo(HardDir(c) + L"\\chapter.txt", i) && i.hard == c && i.version == scit::random::HardVersionOf(c) && (!Crowded(c) || i.crowd == scit::random::kCrowdBuilder) &&
+           Exists(HardDir(c) + L"\\levels\\60" + std::to_wstring(scit::random::FirstLevelOf(c)) + L".dat");
 }
 
 // v27: every Hard chapter there is, in the order they are built: the new levels first.
 const std::vector<int>& HardIds() {
     static const std::vector<int> ids = [] {
         std::vector<int> v;
-        for (int base : { scit::random::kNight, scit::random::kHome, scit::random::kHard2, scit::random::kNewHard, 0 })
-            for (int c = 1; c <= 5; ++c) if (scit::random::HardExists(base + c)) v.push_back(base + c);
+        if (core::kDefinitive) {   // the importer's levels are all there is
+            for (int id = scit::random::kRosso + 1; scit::random::IsRosso(id); ++id) v.push_back(id);
+            return v;
+        }
+        for (int base : { scit::random::kCut, scit::random::kAdvent, scit::random::kNight, scit::random::kHome })
+            for (int c = 1; c <= 7; ++c) if (scit::random::HardExists(base + c) && (!scit::random::OfOwnPieces(base + c) || g_ownPieces)) v.push_back(base + c);
         return v;
     }();
     return ids;
 }
+// Rosso's chapters come from the importer (scit-rosso.exe), never from scit-levels.exe: only looked for.
+void LookForRosso() { for (int id = scit::random::kRosso + 1; scit::random::IsRosso(id); ++id) g_hardReady[id] = HardOk(id); }
 std::string HardName(int id) {
-    return std::string(scit::random::IsNight(id) ? "Long Night" : scit::random::IsHome(id) ? "Homeward" : scit::random::IsHard2(id) ? "Journeys" : scit::random::IsNewHard(id) ? "Towers" : "Remix") + " chapter " + std::to_string(scit::random::HardChapterOf(id));
+    if (scit::random::IsRosso(id)) return scit::random::HardChapterTitle(id);
+    return std::string(scit::random::IsCut(id) ? "Blizzard" : scit::random::IsAdvent(id) ? "Advent Calendar" : scit::random::IsNight(id) ? "Long Night" : "The Long Way Home") + " chapter " + std::to_string(scit::random::HardChapterOf(id));
 }
 
 void Notify(const std::string& text, double seconds) {
@@ -153,6 +170,13 @@ bool IsRandomPage(const char* n, uint32_t len) {
 
 uint32_t __fastcall CreateByNameHook(void* self, void* edx, MsvcString* name, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5,
                                      uint32_t a6, uint32_t a7, uint32_t a8) {
+    if (char other[16]; core::kDefinitive && name && looks::Page(name->c_str(), name->size, other)) {
+        MsvcString page{};
+        page.size = uint32_t(strlen(other));
+        page.cap = 15;
+        memcpy(page.buf, other, page.size + 1);
+        return g_realCreate(self, edx, &page, a2, a3, a4, a5, a6, a7, a8);
+    }
     if (name && g_tag[0] && name->size == 12 && IsRandomPage(name->c_str(), name->size)) {
         MsvcString tagged{};
         memcpy(tagged.buf, name->c_str(), 12);
@@ -213,9 +237,17 @@ bool StartProcess(const std::wstring& cmdIn, double now) {
 }
 
 // v10: the next Hard chapter not built yet (the one the player picked first).
+// Which chapters are made without being asked for: Blizzard's own version of the originals in Blizzard, and the mod's own levels where the player
+// chose to install them (the installer asks, in either mod).
+bool Wanted(int id) {
+    const auto& c = core::PluginMain::Instance().GetConfig();
+    if (scit::random::IsCut(id)) return c.edition != 1;
+    if (scit::random::IsNight(id) && core::BlizzardOnly(c)) return false;
+    return c.edition == 0 || c.extra_levels;
+}
 void LaunchHard(double now) {
     int c = g_want && !g_hardReady[g_want] ? g_want : 0;
-    for (int i : HardIds()) if (!c && !g_hardReady[i]) c = i;
+    for (int i : HardIds()) if (!c && !g_hardReady[i] && Wanted(i)) c = i;
     if (!c) return;
     CreateDirectoryW((Bin() + L"\\hard").c_str(), nullptr);
     const std::wstring cmd = L"\"" + Builder() + L"\" \"" + GameDir() + L"\" hard " + std::to_wstring(c) + L" \"" + HardDir(c) + L"\"";
@@ -225,7 +257,7 @@ void LaunchHard(double now) {
 }
 
 void Launch(double now) {
-    if (!g_want && core::BlizzardOnly(core::PluginMain::Instance().GetConfig()) && core::PluginMain::Instance().UserConfig().chapter_levels == 0) return;   // v64: it has no extra chapters; v69: unless one of the sets was chosen on Play Blizzard
+    if (core::kDefinitive) { g_noBuilder = true; return; }
     if (!Exists(Builder())) {
         if (!g_noBuilder) Log("scit-levels.exe is missing next to the game: Hard chapters can't be built");
         g_noBuilder = true;
@@ -262,6 +294,16 @@ void Watch(double now) {
         } else {
             ++g_fails;
             g_retryAt = now + 30.0 * g_fails;
+            // v95: built, but not as this DLL builds it: scit-levels.exe is from another version (d3d9.dll alone was
+            // copied in). Every start rebuilt every chapter and none became ready.
+            Info built;
+            if (code == 0 && ReadInfo(HardDir(c) + L"\\chapter.txt", built) && built.hard == c && built.version != scit::random::HardVersionOf(c)) {
+                Log("Hard chapter %d was built as version %d, this d3d9.dll wants %d: scit-levels.exe is not from the same version "
+                    "as d3d9.dll (install both, or run the installer)", c, built.version, scit::random::HardVersionOf(c));
+                g_fails = 3;   // no use trying again with the same program
+                g_oldBuilder = true;
+                return;
+            }
             g_building = c;   // for LastLogLine
             Log("building Hard chapter %d failed (exit %lu): %s", c, code, LastLogLine().c_str());
             g_building = 0;
@@ -350,9 +392,20 @@ bool InstallStaged() {
 
 // v12: the chapter's own look, merged into the four level .txt files in the slot (from the cache's copies,
 // so a theme edit in scit-hard-themes.ini shows the next time the chapter starts).
+// Rosso's levels keep the light, fog and snow the importer gave them. The day or night over them comes while they are played
+// (rendering/backdrop.cpp).
+void ApplyRossoLook(int c) {
+    for (int l = 1; l <= 4; ++l) {
+        const std::wstring name = L"\\60" + std::to_wstring(l) + L".txt";
+        std::ifstream in(HardDir(c) + L"\\levels" + name, std::ios::binary);
+        if (!in) continue;
+        std::ofstream(LevelsDir() + name, std::ios::binary | std::ios::trunc) << in.rdbuf();
+    }
+}
 int g_toneShown = -1;   // v29: what the files in the slot have: 1 the chapter's own look, 0 the original level's, -1 not known
 void ApplyHardTheme(int c) {
-    const bool tone = core::PluginMain::Instance().GetConfig().chapter_tone, own = (tone || scit::random::IsHome(c) || scit::random::IsNight(c)) && !scit::random::IsHard2(c);   // v51: the way home always has its own sky   // Hard 2 is in the originals' colours
+    if (scit::random::IsRosso(c)) { ApplyRossoLook(c); return; }
+    const bool tone = core::PluginMain::Instance().GetConfig().chapter_tone, own = (tone && !scit::random::IsAdvent(c) && !scit::random::IsCut(c)) || scit::random::IsNight(c);   // (chapter_tone: The Long Way Home without its own light)
     g_toneShown = tone;
     const auto look = [c](int level) { return scit::random::Theme(scit::random::IsHome(c) ? c : scit::random::HardChapterOf(c), GameDir(), level); };
     const scit::random::HardTheme t = look(1);
@@ -378,6 +431,8 @@ bool InstallHard(int c) {
     Info info;
     const std::wstring dir = HardDir(c);
     if (!ReadInfo(dir + L"\\chapter.txt", info) || info.hard != c) return false;
+    for (const auto& folder : { LevelsDir(), TexDir() })
+        if (!CreateDirectoryW(folder.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) return false;
     DeleteAll(TexDir(), L"lmaps_60?_*.dds");
     DeleteAll(LevelsDir(), L"60?.*");
     int levels = 0, pages = 0;
@@ -388,6 +443,9 @@ bool InstallHard(int c) {
         while (FindNextFileW(h, &fd));
         FindClose(h);
     }
+    info.fps = Crowded(c);
+    int crowded = 0;
+    for (int l = 1; info.fps && l <= 4; ++l) crowded += CopyFileW((dir + L"\\levels\\fps60" + std::to_wstring(l) + L".dat").c_str(), (LevelsDir() + L"\\60" + std::to_wstring(l) + L".dat").c_str(), FALSE) != 0;
     info.tag = g_hooked ? NewTag(g_current.tag) : std::string();
     const std::wstring wt(info.tag.begin(), info.tag.end());
     h = FindFirstFileW((dir + L"\\textures\\lmaps_60?_??.dds").c_str(), &fd);
@@ -402,11 +460,12 @@ bool InstallHard(int c) {
     }
     if (!CopyFileW((dir + L"\\chapter.txt").c_str(), CurrentInfoPath().c_str(), FALSE)) return false;
     if (!info.tag.empty()) std::ofstream(CurrentInfoPath(), std::ios::app) << "tag " << info.tag << "\n";
+    if (info.fps) std::ofstream(CurrentInfoPath(), std::ios::app) << "fps\n";
     g_current = info;
     SetTag(info.tag);
     ApplyHardTheme(c);
-    Log("Hard chapter %d in place: %d level files, %d lightmap pages", c, levels, pages);
-    return levels >= 12;
+    Log("Hard chapter %d in place: %d level files (%d with more creatures), %d lightmap pages", c, levels, crowded, pages);
+    return levels >= (scit::random::IsRosso(c) ? 6 : 12);
 }
 
 // v10: files a Random chapter left behind (Random is off): its staging folder, its recent list and, when the
@@ -456,6 +515,7 @@ void Frame(double now) {
             int ready = 0;
             const int all = int(HardIds().size());
             for (int c : HardIds()) ready += g_hardReady[c] = HardOk(c);
+            if (!core::kDefinitive) LookForRosso();
             Log("Hard chapters ready: %d of %d%s", ready, all, ready < all ? " (the rest are built in the background)" : "");
         }
     }
@@ -463,7 +523,7 @@ void Frame(double now) {
     // v29: the setting changed while a Hard chapter is in place: its next level start shows it.
     if (g_current.hard && g_toneShown >= 0 && g_toneShown != int(core::PluginMain::Instance().GetConfig().chapter_tone)) ApplyHardTheme(g_current.hard);
     bool need = kRandomEnabled ? !g_ready : false;
-    if (!kRandomEnabled) for (int c : HardIds()) need |= !g_hardReady[c];
+    if (!kRandomEnabled) for (int c : HardIds()) need |= !g_hardReady[c] && (c == g_want || Wanted(c));   // v112: nothing to build: no look at the disk either
     if (!g_proc && need && !g_noBuilder && g_fails < 3 && now >= g_retryAt) Launch(now);
     // "Skip this Random level": once the menu has closed and the game runs again.
     if (g_skipPending && !menu::IsOpen() && game::InLevel() && game::Paused()) menu::ContinueGame();
@@ -510,11 +570,19 @@ bool StartHard(int c) {
     if (!scit::random::HardExists(c)) return false;
     if (g_hardReady[c]) {
         // The same chapter again: its files are in place already (same pages, same names).
-        if (g_current.hard == c && g_current.version == scit::random::HardVersionOf(c) && Exists(LevelsDir() + L"\\601.dat")) { ApplyHardTheme(c); Log("Hard chapter %d again", c); return true; }
+        if (g_current.hard == c && g_current.version == scit::random::HardVersionOf(c) && g_current.fps == Crowded(c) && Exists(LevelsDir() + L"\\604.dat")) { ApplyHardTheme(c); Log("Hard chapter %d again", c); return true; }
         if (InstallHard(c)) return true;
         Notify(HardName(c) + " could not be put in place (see scit-enhanced.log)", 6.0);
         return false;
     }
+    if (scit::random::IsRosso(c)) {
+        LookForRosso();   // put there while the game runs?
+        if (g_hardReady[c] && !core::kDefinitive) Notify(HardName(c) + " is there now: start the game again to play it", 8.0);   // (its pieces are read when the game starts)
+        else Notify(HardName(c) + (core::kDefinitive ? " is not here yet: Extras, Add Your Old Games" : std::string(core::BlizzardOnly(core::PluginMain::Instance().GetConfig()) ? " is not here yet: run scit-rosso.exe with your copy of Rosso Rabbit in Trouble" : " is not here yet: New Game, His Own Levels brings it in from your copy")), 8.0);
+        g_hardReady[c] = false;
+        return false;
+    }
+    if (scit::random::OfOwnPieces(c) && !g_ownPieces) { Notify(HardName(c) + ": its pieces could not be written to the game folder (see scit-enhanced.log)", 8.0); return false; }
     g_want = c;
     if (g_noBuilder) Notify("The extra chapters: scit-levels.exe is missing (reinstall the mod)", 6.0);
     else if (g_fails >= 3) Notify(HardName(c) + " could not be built (see scit-enhanced.log)", 6.0);
@@ -526,17 +594,24 @@ bool StartHard(int c) {
 std::wstring HardStatus(int c) {
     if (!scit::random::HardExists(c)) return L"";
     if (g_hardReady[c]) return L"Ready";
+    if (scit::random::IsRosso(c)) return L"Not imported";
+    if (scit::random::OfOwnPieces(c) && !g_ownPieces) return L"The game folder can't be written to";
     if (g_noBuilder) return L"Builder missing";
     if (g_building == c && g_proc) {
         wchar_t b[48];
         swprintf_s(b, L"Preparing  %.0f s", g_lastNow - g_procStart);
         return b;
     }
+    if (g_oldBuilder) return L"Builder out of date";   // v95
     if (g_fails >= 3) return L"Failed (see the log)";
     return L"Waiting";
 }
 
 std::wstring HardThemeName(int c) { return scit::random::Theme(c, GameDir()).name; }
+
+void OwnPieces(bool there) { g_ownPieces = there; }
+
+void Tell(const std::string& text, double seconds) { Notify(text, seconds); }
 
 std::string IdText(int id) { return HardName(id); }
 
@@ -558,10 +633,11 @@ std::wstring HardStageName(int id, int level) {
 }
 
 int HardId(int c) {
+    if (core::PluginMain::Instance().GetConfig().chapter_levels == 6) return scit::random::IsRosso(scit::random::kRosso + c) ? scit::random::kRosso + c : 0;
+    if (core::kDefinitive) return 0;
+    if (core::PluginMain::Instance().GetConfig().chapter_levels == 8) return scit::random::HardExists(scit::random::kAdvent + c) ? scit::random::kAdvent + c : 0;
     if (core::PluginMain::Instance().GetConfig().chapter_levels == 4) return scit::random::HardExists(scit::random::kHome + c) ? scit::random::kHome + c : 0;
-    if (core::PluginMain::Instance().GetConfig().chapter_levels == 3) return scit::random::HardExists(scit::random::kHard2 + c) ? scit::random::kHard2 + c : 0;
-    const int id = scit::random::kNewHard + c;
-    return core::PluginMain::Instance().GetConfig().hard_new && scit::random::HardExists(id) ? id : c;
+    return 0;
 }
 
 int CurrentHard() { return g_current.hard; }

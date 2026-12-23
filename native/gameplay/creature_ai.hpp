@@ -16,6 +16,9 @@ bool Sheltered();                                    // creatures and their snow
 
 bool Managed(uint8_t* elem);                         // off its own path right now
 bool Harmless(uint8_t* elem);                        // staggered, or open after a strike
+bool Preparing(uint8_t* elem);
+bool CanSpecial(uint8_t* elem);
+void StartSpecial(uint8_t* elem, float hold);
 bool Walled(uint8_t* elem);                          // v64: off its path with something between it and him
 bool Danger(uint8_t* elem);                          // about to strike, or striking
 bool Rushing(uint8_t* elem, float* dx = nullptr, float* dz = nullptr);   // v38: and which way
@@ -36,8 +39,16 @@ bool TakeToss(TossEvent& e);
 bool Has(const uint8_t* elem);
 bool Airborne(const uint8_t* elem);                   // v71: in a leap right now
 bool Quiet();
+// v118 (Blizzard): what this one is at right now, for its movement (shooter/creature_pose.hpp, enum Act): since when (s), how
+// long its sign is, and whether that is over and it does it. False: nothing.
+bool Acting(const uint8_t* elem, int& act, float& t, float& len, bool& goes);
 // v69 (Blizzard): a shot is heard: all of them within `around` m of `at` know where he is for `seconds`.
 void RouseAround(const float* at, float around, float seconds);
+// v114 (Blizzard, on their paths): he fired along this line. Those it meets or goes close by, and those beside them,
+// answer from where they are; the ones not far off come for him. `wide`: m from the line that still count.
+void ShotAt(const float* from, const float* dir, float length, float wide);
+bool Planted(const uint8_t* elem);                    // v116: it has a brain, but what it stands on moves: it never leaves its path
+float AngryFor(const uint8_t* elem);                  // s it has been coming for him; 0: it is not
 // v69 (Blizzard, Nightmare): this one came back as a frost shade: faster, and it knows where he is.
 void SetShade(uint8_t* elem);
 // v77 (Blizzard, Extra creatures): this walker, just brought back, is to stand at `to` (a place on the ground): it is

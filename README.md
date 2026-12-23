@@ -1,26 +1,29 @@
 # Santa Claus in Trouble: first-person mode (Blizzard)
 
 A mod for the Steam HD release of *Santa Claus in Trouble* that plays its levels in first person: eight weapons made
-for it, creatures that hunt, throw and warp, a parry, four difficulties, its own sounds.
+for it, creatures that shoot back from their paths or hunt you, a parry, four difficulties, its own sounds.
 
 It is a `d3d9.dll` that the game loads from its own folder. It is its own project: the platform mod it grew out of
-(SCIT HD Enhanced) is a separate one, and only one of the two is installed at a time, since both are a `d3d9.dll`.
+([Rewrapped](https://github.com/lucasvhol/santa-claus-in-trouble-mod), before: SCIT HD Enhanced) is a separate one. The two can be installed side by side.
 
 ## Installing
 
 Download `SCIT-Blizzard-Setup.exe` from the Releases page and run it with the game closed. It installs, updates and
-uninstalls the mod. It needs Santa Claus in Trouble (HD) on Steam, version of July 2023. The installer is not signed:
+uninstalls the mod. Two things in it are up to you: **Extra levels** (*Rewrapped's levels too: 45 more*, made on your PC from the game's own files
+in a few minutes) and **Add my music**. It needs Santa Claus in Trouble (HD) on Steam, version of July 2023. The installer is not signed:
 Windows may warn about an unknown publisher, and with Smart App Control on, Windows blocks the mod.
 
 This is an early beta.
 
 ## What it changes
 
-- The main menu gets **Blizzard**: choose the levels (the original 20, or one of the extra sets if they are built),
-  the chapter and the level, then Start. A level further on starts with the weapons the levels before it hold.
-- The game's own **Start Game** stays the original platform game.
-- **Mod Options** holds the mode's settings: creatures (Easy to Nightmare), weapon view, crosshair, effects, sound,
-  the parry key, screen and soundtrack. They are kept in `scit-blizzard.toml`, the log is `scit-blizzard.log`.
+- **Continue** goes on where you were. **New Game** shows the levels with their medals: finished, all presents, all creatures, and one for Hard or Nightmare.
+- The page before a level has four choices: **Difficulty** (Easy to Nightmare), **Creatures** (on their path, where they shoot back from afar, or hunting),
+  **Extra Creatures** and **Moves** (as the original game, or with a dash, a slide and hops). You also see the weapon you start with.
+- **Levels**: the original 20, just as they are. With the extra levels: the Advent Calendar (24 doors, and one more) and The Long Way Home (20), with more
+  creatures than in the platform mod where there were few. Rosso Rabbit's, if you own that game: run `scit-rosso.exe` once.
+- **Settings** holds the rest, with the weapon and the crosshair shown as you set them: weapon style (Detailed, Simple, Minimal) and view, effects, sound,
+  keys, screen and soundtrack. They are kept in `scit-blizzard.toml`, the log is `scit-blizzard.log`.
 
 ## Building
 
@@ -32,11 +35,11 @@ cmake --build build/win32-relwithdebinfo
 ctest --test-dir build/win32-relwithdebinfo
 ```
 
-`SCIT_BLIZZARD` is ON here: the build is the first-person mod alone. The source still holds the platform mod's code
-it was split from; what the first-person mod does not use is switched off by that option and will be removed step by
-step.
+`SCIT_BLIZZARD` is ON here: the build is the first-person mod alone. The source is shared with Rewrapped and
+[Double Trouble Deluxe](https://github.com/lucasvhol/santa-claus-and-rosso-in-trouble), so that a repair made for one reaches all three; what the
+first-person mod does not use is switched off by that option.
 
 ## Licence
 
-MIT, see `LICENSE`. The carols are old tunes out of copyright in the mod's own arrangements (`tools/make_carols.py`,
-`tools/make_laments.py`).
+MIT, see `LICENSE`. The music was composed for the mods (`tools/scores`); the carols in it are old tunes out of copyright
+(`tools/carol_tunes.py` says who wrote each).

@@ -1,61 +1,128 @@
 #pragma once
-// v52, the "Carols" soundtrack: a piece of its own for the menus, for every level and for the end of one, instead of a
-// shuffle. Which file plays where; no game or FMOD in here, so the tests can check it (tests/native_tests).
-// The files are the mod's own arrangements of old tunes (tools/make_carols.py -> assets/carols -> scit-music\carols).
+// The mod's own soundtracks: Starlight, Nocturne and Fireside. Each has a piece composed for every level, for the menu, the results, Long Night
+// and the end of each of the four sets. No game or FMOD in here, so tests/native_tests can check every place directly.
+// The pieces are written by tools/make_music.py from tools/scores -> assets/carols -> scit-music\carols. A file is called
+// "<soundtrack> <place> - <name>.mid": "Nocturne Door 09 - Icicle Cave.mid". The names are the same in all three.
+#include "random/hard_version.hpp"
+
+#include <iterator>
+#include <string>
+#include <vector>
+
 namespace scit::audio::music {
+
+enum class LevelSet { Santa, Home, Advent, Rosso, Night };   // the game's own levels, The Long Way Home, the Advent calendar, Rosso's, Long Night
 
 struct CarolPlace {
     bool inLevel = false;    // else the menus
-    bool complete = false;   // Santa touched the exit: the results
-    bool home = false;       // a Homeward chapter: its own versions
-    int chapter = 0;         // 1-5; the chapter's place in its set, whatever the set
-    int level = 0;           // 1-4
+    bool complete = false;   // the exit is reached: the results, or the end of the set
+    LevelSet set = LevelSet::Santa;
+    int number = 0;          // the level's place in its set, from 1 (0: unknown)
 };
-inline bool operator==(const CarolPlace& a, const CarolPlace& b) {
-    return a.inLevel == b.inLevel && a.complete == b.complete && a.home == b.home && a.chapter == b.chapter && a.level == b.level;
+inline bool operator==(const CarolPlace& a, const CarolPlace& b) { return a.inLevel == b.inLevel && a.complete == b.complete && a.set == b.set && a.number == b.number; }
+
+// A level of one of the mod's own chapters (random/hard_version.hpp), which share one place in the game.
+inline CarolPlace PlaceInChapter(int id, int level) {
+    const int c = random::HardChapterOf(id), n = (c - 1) * 4 + level;
+    if (random::IsHome(id)) return { true, false, LevelSet::Home, n };
+    if (random::IsAdvent(id)) return { true, false, LevelSet::Advent, random::AdventDoor(id, level) };
+    if (random::IsRosso(id)) return { true, false, LevelSet::Rosso, c <= 4 ? n : c == 5 ? n - 2 : n - 3 };   // chapter 5 has the places 3 and 4, chapter 6 those from 2
+    if (random::IsNight(id)) return { true, false, LevelSet::Night, level };
+    return { true, false, LevelSet::Santa, c ? n : 0 };
 }
 
-inline constexpr const wchar_t* kCarolMenu = L"The First Noel.mid";
-inline constexpr const wchar_t* kCarolComplete = L"Auld Lang Syne.mid";
-inline constexpr const wchar_t* kCarolTheEnd = L"Joy to the World.mid";   // after Homeward's last level
-inline constexpr const wchar_t* kCarolLevels[20] = {
-    L"Jingle Bells.mid", L"Deck the Halls.mid", L"Jolly Old Saint Nicholas.mid", L"Good King Wenceslas.mid",
-    L"O Christmas Tree.mid", L"I Saw Three Ships.mid", L"We Wish You a Merry Christmas.mid", L"Greensleeves.mid",
-    L"We Three Kings.mid", L"Carol of the Bells.mid", L"God Rest Ye Merry Gentlemen.mid", L"O Come O Come Emmanuel.mid",
-    L"Hark the Herald Angels Sing.mid", L"Angels We Have Heard on High.mid", L"Santa Comes Tomorrow.mid", L"O Come All Ye Faithful.mid",
-    L"Away in a Manger.mid", L"While Shepherds Watched.mid", L"Silent Night.mid", L"Joy to the World.mid" };
-inline constexpr const wchar_t* kCarolHome[20] = {
-    L"Homeward 01 - Jingle Bells.mid", L"Homeward 02 - Deck the Halls.mid", L"Homeward 03 - Good King Wenceslas.mid", L"Homeward 04 - We Wish You a Merry Christmas.mid",
-    L"Homeward 05 - O Christmas Tree.mid", L"Homeward 06 - Greensleeves.mid", L"Homeward 07 - Carol of the Bells.mid", L"Homeward 08 - Away in a Manger.mid",
-    L"Homeward 09 - We Three Kings.mid", L"Homeward 10 - God Rest Ye Merry Gentlemen.mid", L"Homeward 11 - O Come O Come Emmanuel.mid", L"Homeward 12 - Hark the Herald Angels Sing.mid",
-    L"Homeward 13 - Jolly Old Saint Nicholas.mid", L"Homeward 14 - Santa Comes Tomorrow.mid", L"Homeward 15 - I Saw Three Ships.mid", L"Homeward 16 - Angels We Have Heard on High.mid",
-    L"Homeward 17 - Auld Lang Syne.mid", L"Homeward 18 - O Come All Ye Faithful.mid", L"Homeward 19 - The First Noel.mid", L"Homeward 20 - Silent Night.mid" };
+// Which soundtrack (Source 6, 7, 8 in music_player.hpp).
+inline constexpr int kStyleStarlight = 0, kStyleNocturne = 1, kStyleFireside = 2;
+inline constexpr const wchar_t* kStyleNames[3] = { L"Starlight", L"Nocturne", L"Fireside" };
 
-// v69, "Winter carols": the same tunes, slow and in the minor (tools/make_laments.py). Homeward plays the same twenty,
-// begun in the middle, so its levels are not the first chapters over again.
-inline constexpr const wchar_t* kWinterMenu = L"Winter 01 - The First Noel.mid";
-inline constexpr const wchar_t* kWinterComplete = L"Winter 12 - Auld Lang Syne.mid";
-inline constexpr const wchar_t* kWinterTheEnd = L"Winter 17 - Joy to the World.mid";
-inline constexpr const wchar_t* kWinterLevels[20] = {
-    L"Winter 06 - God Rest Ye Merry Gentlemen.mid", L"Winter 02 - O Come O Come Emmanuel.mid", L"Winter 03 - Carol of the Bells.mid", L"Winter 20 - Deck the Halls.mid",
-    L"Winter 08 - Away in a Manger.mid", L"Winter 09 - Angels We Have Heard on High.mid", L"Winter 11 - Hark the Herald Angels Sing.mid", L"Winter 05 - Greensleeves.mid",
-    L"Winter 15 - O Christmas Tree.mid", L"Winter 13 - Good King Wenceslas.mid", L"Winter 16 - I Saw Three Ships.mid", L"Winter 07 - We Three Kings.mid",
-    L"Winter 18 - We Wish You a Merry Christmas.mid", L"Winter 14 - While Shepherds Watched.mid", L"Winter 19 - Jingle Bells.mid", L"Winter 10 - O Come All Ye Faithful.mid",
-    L"Winter 21 - Jolly Old Saint Nicholas.mid", L"Winter 17 - Joy to the World.mid", L"Winter 22 - Santa Comes Tomorrow.mid", L"Winter 04 - Silent Night.mid" };
+inline constexpr const wchar_t* kSantaPieces[20] = {
+    L"Frozen Courtyards", L"The Troll Village", L"The Mountain Road", L"Ice Bridges", L"Into the Woods",
+    L"Snowman Hill", L"The Rope Swings", L"The Giant Trees", L"The Stone Wall", L"Log Bridges",
+    L"The Frozen Garden", L"Hammer Pass", L"The Ice Maze", L"Chimneys and Ravens", L"The Long Climb",
+    L"Fire and Ice", L"Lantern Square", L"Trapdoor Tower", L"Airship Harbour", L"The Great Clockwork" };
+inline constexpr const wchar_t* kHomePieces[20] = {
+    L"Clock Tower Square", L"Old Windmill", L"Turning Tree", L"Beacon Hill", L"Lighthouse Bay",
+    L"Mushroom Hall", L"Crystal Tower", L"Ladder to the Moon", L"Howling Wind", L"Snowed-In Train",
+    L"Swinging Bells", L"Above the Clouds", L"Nutcracker Gate", L"Sleeping Cogwheels", L"Ferris Wheel",
+    L"Night Shift", L"Memory Lane", L"Sunrise Peak", L"Lantern Valley", L"Home at Last" };
+inline constexpr const wchar_t* kDoorPieces[25] = {
+    L"Candle Lane", L"Snowball Yard", L"Rooftop Run", L"Skating Pond", L"Toadstool Bounce",
+    L"Candy Cane Thicket", L"Rising Trunks", L"Campfire Hollow", L"Icicle Cave", L"Runaway Logs",
+    L"Yeti Pass", L"Drifting Ice", L"Clockwork Street", L"Hammer Time", L"Airship Ride",
+    L"Jack-in-the-Box", L"Broken Drawbridge", L"Raven Gallery", L"Great Hall", L"Snowman Siege",
+    L"Garland Climb", L"Bauble Drift", L"Sleigh Run", L"The Great Fir", L"Christmas Day" };
+inline constexpr const wchar_t* kRossoPieces[21] = {
+    L"First Carrots", L"The Spiky Path", L"Fallen Logs", L"Hedgehog Hill", L"Into the Pines",
+    L"The Stake Field", L"The Giant Carrots", L"Timber Trail", L"Between Giants", L"Up the Trunk",
+    L"The Forest Wall", L"Toadstool Hill", L"Crumbling Steps", L"Under the Wall", L"The Snowy Pass",
+    L"First Vines", L"Climbing Vines", L"Flower Crowns", L"Egg Hunt", L"Egg Bridges",
+    L"Mushroom Meadow" };
+inline constexpr const wchar_t* kMenuPiece = L"Menu - First Star";
+inline constexpr const wchar_t* kResultsPiece = L"Results - A Short Rest";
+inline constexpr const wchar_t* kNightPiece = L"Night - Long Night";
+inline constexpr const wchar_t* kEndPieces[4] = { L"Santa Ending - Every Present Delivered", L"Home Ending - The Door Opens",
+                                                 L"Door Ending - The Last Candle", L"Rosso Ending - Every Egg Found" };
+inline constexpr int kPieces = 93;   // in each soundtrack
 
-inline const wchar_t* CarolFile(const CarolPlace& p, bool winter = false) {
-    if (winter) {
-        if (!p.inLevel) return kWinterMenu;
-        const bool known = p.chapter >= 1 && p.chapter <= 5 && p.level >= 1 && p.level <= 4;
-        if (p.complete) return p.home && p.chapter == 5 && p.level == 4 ? kWinterTheEnd : kWinterComplete;
-        if (!known) return kWinterLevels[0];
-        return kWinterLevels[((p.chapter - 1) * 4 + p.level - 1 + (p.home ? 10 : 0)) % 20];
+struct SetPieces { const wchar_t* prefix; const wchar_t* const* names; int count; int endFrom; };   // endFrom: from this level on, reaching the exit is the end
+inline constexpr SetPieces kSetPieces[4] = { { L"", kSantaPieces, 20, 20 }, { L"Home ", kHomePieces, 20, 20 }, { L"Door ", kDoorPieces, 25, 24 }, { L"Rosso ", kRossoPieces, 21, 21 } };
+
+namespace detail {
+inline std::wstring File(int style, const std::wstring& rest) { return std::wstring(kStyleNames[style >= 0 && style < 3 ? style : 0]) + L" " + rest + L".mid"; }
+inline std::wstring LevelPiece(int set, int number) {
+    const SetPieces& s = kSetPieces[set];
+    return std::wstring(s.prefix) + (number < 10 ? L"0" : L"") + std::to_wstring(number) + L" - " + s.names[number - 1];
+}
+} // namespace detail
+
+// The piece for a place. A level nobody knows gets the first of its set.
+inline std::wstring CarolFile(const CarolPlace& p, int style) {
+    if (!p.inLevel) return detail::File(style, kMenuPiece);
+    if (p.set == LevelSet::Night) return detail::File(style, p.complete ? kResultsPiece : kNightPiece);
+    const int set = int(p.set);
+    const SetPieces& s = kSetPieces[set];
+    const bool known = p.number >= 1 && p.number <= s.count;
+    if (p.complete) return detail::File(style, known && p.number >= s.endFrom ? kEndPieces[set] : kResultsPiece);
+    return detail::File(style, detail::LevelPiece(set, known ? p.number : 1));
+}
+
+// Every piece of a soundtrack, in order, to browse through in the menu.
+inline std::vector<std::wstring> CarolCatalog(int style) {
+    std::vector<std::wstring> out{ detail::File(style, kMenuPiece) };
+    for (int set = 0; set < 4; ++set) {
+        for (int n = 1; n <= kSetPieces[set].count; ++n) out.push_back(detail::File(style, detail::LevelPiece(set, n)));
+        out.push_back(detail::File(style, kEndPieces[set]));
     }
-    if (!p.inLevel) return kCarolMenu;
-    const bool known = p.chapter >= 1 && p.chapter <= 5 && p.level >= 1 && p.level <= 4;
-    if (p.complete) return p.home && p.chapter == 5 && p.level == 4 ? kCarolTheEnd : kCarolComplete;
-    if (!known) return kCarolLevels[0];
-    return (p.home ? kCarolHome : kCarolLevels)[(p.chapter - 1) * 4 + p.level - 1];
+    out.push_back(detail::File(style, kNightPiece));
+    out.push_back(detail::File(style, kResultsPiece));
+    return out;
+}
+
+// The Definitive edition has the levels of the old games only: Santa's, those of 2002 and Rosso's. The pieces it can play, by their file names.
+inline bool ForTheOldGames(const std::wstring& file) {
+    const size_t s = file.find(L' ');
+    if (s == std::wstring::npos) return false;
+    for (const wchar_t* p : { L"Home ", L"Door ", L"Night " }) if (file.compare(s + 1, std::wstring(p).size(), p) == 0) return false;
+    return true;
+}
+
+inline bool OwnPiece(const std::wstring& path) {   // one of these files: it plays in the hall, at their loudness
+    const size_t slash = path.find_last_of(L"\\/");
+    if (slash == std::wstring::npos || slash < 7 || path.compare(slash - 7, 7, L"\\carols") != 0) return false;
+    for (const wchar_t* s : kStyleNames) if (path.compare(slash + 1, std::wstring(s).size() + 1, std::wstring(s) + L" ") == 0) return true;
+    return false;
+}
+
+// A file as the menu shows it: no folder, no ending, and of the mod's own pieces only the name.
+inline std::wstring CleanTrackName(const std::wstring& filename) {
+    std::wstring s = filename;
+    const size_t slash = s.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) s = s.substr(slash + 1);
+    const size_t dot = s.find_last_of(L'.');
+    if (dot != std::wstring::npos) s = s.substr(0, dot);
+    const size_t dash = s.find(L" - ");
+    for (const wchar_t* n : kStyleNames) if (dash != std::wstring::npos && s.rfind(std::wstring(n) + L" ", 0) == 0) return s.substr(dash + 3);
+    return s;
 }
 
 } // namespace scit::audio::music

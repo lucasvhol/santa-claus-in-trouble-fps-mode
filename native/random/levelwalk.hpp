@@ -21,6 +21,11 @@ enum Kind { kOther, kFloor, kSolid, kDeco, kPresentA, kPresentB, kPresentC, kLif
 // One collision shape of an element, in the element's own frame (before the record's rotation).
 struct Box { float ox = 0, oz = 0, hx = 0, hz = 0, y0 = 0, y1 = 0; };
 
+// An edge at a mesh's lowest end, in metres in the element's own frame; seen from above, the outside lies to its left (-dz, dx).
+// (Of a mesh, MeshFoot: `part`, and where in the part's square of the lightmap its ends lie, a little above them. `la`, `lb`: how light
+// the game's own piece is there, once rendering/backdrop_plan.hpp LightFeet has read it.)
+struct Edge { float ax = 0, az = 0, bx = 0, bz = 0; int part = -1; float au = 0, av = 0, bu = 0, bv = 0, la = 0.78f, lb = 0.78f; };
+
 struct ElementInfo {
     Kind kind = kOther;
     std::string name, cls, resource;
@@ -29,6 +34,7 @@ struct ElementInfo {
     std::vector<Box> boxes;      // physics.txt shapes (empty: no collision)
     Box visual;                  // mesh bounds (resource .crf x scaling); valid if hasVisual
     bool hasVisual = false;
+    std::vector<Edge> foot;      // walls, houses and chimneys: where they end below (rendering/backdrop_plan.hpp goes on from there)
     bool randomRotation = false;
     bool oneWay = false;         // v77: DisableLooping: a mover that waits at its first end and travels once to the other
     bool meshCollision = false;  // no physics body: boxes come from Radius / the mesh bounds
@@ -49,6 +55,9 @@ struct Elements {
 };
 // elements.txt + physics.txt; readMesh (optional) reads assets/<name>.crf for the mesh bounds.
 Elements LoadElements(const std::string& elementsText, const std::string& physicsText, const ReadFn& readMesh = {});
+
+// The shapes plans are checked with: rolling drums, gears, pipes and ice mushrooms as Santa can stand on them.
+void PlanShapes(Elements& el);
 
 // World-space axis-aligned box.
 struct Rect { float x0, x1, z0, z1, y0, y1; };
@@ -85,6 +94,8 @@ public:
     // The shortest walk from `from` to `to` (node ids, both ends included); empty if there is none.
     std::vector<int> Route(int from, int to) const;
     const std::vector<Node>& Nodes() const { return nodes_; }
+    // v97: every node Santa can get to from `node` in one move.
+    void EachNext(int node, const std::function<void(int)>& f) const;
     int NodeOfRecord(int record) const;   // first node of a record, or -1
     // A move the jump rules cannot explain but the level is built around (swings, rotating trunks,
     // ice slides, enemy bounces): Santa gets from record a to record b.

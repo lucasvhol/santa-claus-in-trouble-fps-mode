@@ -12,21 +12,16 @@
 
 namespace scit::shooter::sfx {
 
-enum class Id {
-    ShotPistol, ShotSmg, ShotRifle, ShotShotgun, ShotIcicle, ShotBauble, ShotStar,
-    Swing, Stab, Dry,
-    ClipOut, ClipIn, Slide, Bolt, Shell, Break,
-    Draw, Hit, Head, Kill, Ammo, Weapon, Blast, WarpOut, WarpIn, Spine, Hurt,
-    Parry,                               // v77
+enum class Id {                              // (v108: the weapons and the hits are in sfx_voices.hpp)
+    Break, Ammo, Weapon, Blast, WarpOut, WarpIn, Spine, Hurt, Parry,
     Count
 };
 // Which volume row of Mod Options a sound follows.
 enum class Group { Weapons, Hits, Pickups };
 inline Group GroupOf(Id id) {
     switch (id) {
-    case Id::Hit: case Id::Head: case Id::Kill: case Id::Parry: case Id::Blast: case Id::WarpOut: case Id::WarpIn: case Id::Spine: case Id::Hurt: return Group::Hits;
     case Id::Ammo: case Id::Weapon: return Group::Pickups;
-    default: return Group::Weapons;
+    default: return Group::Hits;
     }
 }
 
@@ -87,7 +82,7 @@ inline void Bell(Buf& b, float at, float gain, float f, float decay, float brigh
     }
 }
 // v77: a soft glass voice: two sines a breath apart (they drift against each other), a faint octave, a slow start.
-constexpr float kHitLoud = 1700.f;
+constexpr float kHitLoud = 2800.f;
 inline void Glass(Buf& b, float at, float gain, float f, float decay) {
     const float len = decay * 7.f;
     Tone(b, at, len, gain * 0.55f, f * 0.997f, f * 0.997f, decay, 0.008f);
@@ -150,151 +145,28 @@ inline std::vector<int16_t> Finish(const Buf& b, float loud, float air = 0.25f, 
     return out;
 }
 
+// A short reflection and two parallel low-pass paths soften the transient.
+inline std::vector<int16_t> Softened(std::vector<int16_t> x) {
+    float low = 0.f, body = 0.f;
+    constexpr size_t delay = 910;
+    for (size_t i = 0; i < x.size(); ++i) {
+        low += .44f * (float(x[i]) - low);
+        body += .065f * (low - body);
+        const float echo = i >= delay ? float(x[i - delay]) * .065f : 0.f;
+        x[i] = int16_t(std::clamp(low * .95f + body * .11f + echo, -32500.f, 32500.f));
+    }
+    return x;
+}
 inline std::vector<int16_t> Make(Id id) {
     switch (id) {
-    case Id::ShotPistol: {               // a dry crack with a short thump, and the cracker's little snap of paper
-        Buf b(0.34f);
-        Noise(b, 0.f, 0.20f, 1.0f, 500.f, 7000.f, 0.030f, 0.0004f, 200.f, 1800.f, 11);
-        Tone(b, 0.f, 0.12f, 0.9f, 210.f, 70.f, 0.035f);
-        Noise(b, 0.004f, 0.02f, 0.5f, 3000.f, 12000.f, 0.006f, 0.0003f, -1.f, -1.f, 12);
-        Bell(b, 0.010f, 0.06f, 2900.f, 0.06f);
-        return Finish(b, 4200.f, 0.14f, 4800.f);
-    }
-    case Id::ShotSmg: {                  // short and bright, made to follow itself quickly
-        Buf b(0.20f);
-        Noise(b, 0.f, 0.10f, 1.0f, 800.f, 9000.f, 0.016f, 0.0003f, 300.f, 2500.f, 21);
-        Tone(b, 0.f, 0.07f, 0.6f, 260.f, 110.f, 0.020f);
-        Bell(b, 0.004f, 0.05f, 4200.f, 0.03f);
-        return Finish(b, 3600.f, 0.10f, 5200.f);
-    }
-    case Id::ShotRifle: {                // heavier: a longer tail and a lower thump
-        Buf b(0.46f);
-        Noise(b, 0.f, 0.30f, 1.0f, 350.f, 6000.f, 0.045f, 0.0004f, 120.f, 1200.f, 31);
-        Tone(b, 0.f, 0.16f, 1.0f, 170.f, 52.f, 0.050f);
-        Noise(b, 0.02f, 0.40f, 0.20f, 150.f, 900.f, 0.14f, 0.01f, -1.f, -1.f, 32);     // what comes back from the hills
-        Bell(b, 0.012f, 0.045f, 2300.f, 0.07f);
-        return Finish(b, 4600.f, 0.16f, 4400.f);
-    }
-    case Id::ShotShotgun: {              // a boom out of a chimney
-        Buf b(0.70f);
-        Noise(b, 0.f, 0.45f, 1.0f, 120.f, 3800.f, 0.075f, 0.0006f, 60.f, 700.f, 41);
-        Tone(b, 0.f, 0.26f, 1.1f, 130.f, 38.f, 0.085f);
-        Noise(b, 0.03f, 0.60f, 0.28f, 90.f, 600.f, 0.20f, 0.015f, -1.f, -1.f, 42);
-        return Finish(b, 5400.f, 0.16f, 3600.f);
-    }
-    case Id::ShotIcicle: {               // a hard crack and ice that goes on ringing
-        Buf b(1.00f);
-        Noise(b, 0.f, 0.22f, 1.0f, 900.f, 12000.f, 0.022f, 0.0003f, 400.f, 3000.f, 51);
-        Tone(b, 0.f, 0.14f, 0.8f, 190.f, 60.f, 0.045f);
-        Bell(b, 0.006f, 0.22f, 2093.f, 0.30f, 1.3f);
-        Bell(b, 0.030f, 0.14f, 3136.f, 0.24f, 1.3f);
-        Bell(b, 0.070f, 0.09f, 4186.f, 0.18f, 1.3f);
-        Noise(b, 0.03f, 0.80f, 0.10f, 5000.f, 14000.f, 0.22f, 0.02f, -1.f, -1.f, 52);  // splinters
-        return Finish(b, 4400.f, 0.30f, 6000.f);
-    }
-    case Id::ShotBauble: {               // a hollow "thoomp"
-        Buf b(0.42f);
-        Tone(b, 0.f, 0.22f, 1.0f, 150.f, 55.f, 0.07f, 0.004f);
-        Noise(b, 0.f, 0.14f, 0.55f, 200.f, 1600.f, 0.035f, 0.002f, -1.f, -1.f, 61);
-        Bell(b, 0.02f, 0.10f, 1568.f, 0.12f);
-        return Finish(b, 4200.f, 0.22f, 4000.f);
-    }
-    case Id::ShotStar: {                 // deep, with a run of small bells rising after it
-        Buf b(1.10f);
-        Tone(b, 0.f, 0.40f, 1.0f, 120.f, 36.f, 0.14f, 0.004f);
-        Noise(b, 0.f, 0.50f, 0.6f, 150.f, 2400.f, 0.10f, 0.002f, 80.f, 500.f, 71);
-        static constexpr float kNotes[6] = { 1047.f, 1319.f, 1568.f, 2093.f, 2637.f, 3136.f };
-        for (int i = 0; i < 6; ++i) Bell(b, 0.05f + 0.055f * float(i), 0.13f - 0.012f * float(i), kNotes[i], 0.20f, 1.2f);
-        return Finish(b, 5200.f, 0.34f, 5000.f);
-    }
-    case Id::Swing: {                    // air
-        Buf b(0.26f);
-        Noise(b, 0.f, 0.24f, 1.0f, 500.f, 1400.f, 0.10f, 0.05f, 1800.f, 5200.f, 81);
-        return Finish(b, 1400.f, 0.12f, 5000.f);
-    }
-    case Id::Stab: {
-        Buf b(0.22f);
-        Noise(b, 0.f, 0.18f, 1.0f, 900.f, 2600.f, 0.06f, 0.02f, 2400.f, 7000.f, 82);
-        Bell(b, 0.05f, 0.05f, 3520.f, 0.05f);
-        return Finish(b, 1500.f, 0.12f, 5500.f);
-    }
-    case Id::Dry: {
-        Buf b(0.10f);
-        Click(b, 0.f, 1.f, 2400.f, 91);
-        return Finish(b, 1500.f, 0.00f, 9000.f);
-    }
-    case Id::ClipOut: {                  // the catch, then the clip sliding out
-        Buf b(0.24f);
-        Click(b, 0.f, 0.9f, 1900.f, 101);
-        Noise(b, 0.03f, 0.14f, 0.35f, 1200.f, 5000.f, 0.05f, 0.02f, 600.f, 2500.f, 102);
-        return Finish(b, 1300.f, 0.10f, 5000.f);
-    }
-    case Id::ClipIn: {                   // sliding in, and home with a knock
-        Buf b(0.26f);
-        Noise(b, 0.f, 0.10f, 0.30f, 700.f, 3000.f, 0.05f, 0.03f, 1500.f, 5500.f, 111);
-        Click(b, 0.10f, 1.0f, 1500.f, 112);
-        Tone(b, 0.10f, 0.06f, 0.5f, 240.f, 150.f, 0.020f, 0.0005f);
-        Bell(b, 0.11f, 0.05f, 2637.f, 0.09f);                                            // the little glow that goes with it
-        return Finish(b, 1400.f, 0.22f, 5000.f);
-    }
-    case Id::Slide: {                    // back and forward
-        Buf b(0.26f);
-        Click(b, 0.f, 0.8f, 2100.f, 121);
-        Noise(b, 0.01f, 0.07f, 0.25f, 2000.f, 7000.f, 0.03f, 0.01f, -1.f, -1.f, 122);
-        Click(b, 0.11f, 1.0f, 1700.f, 123);
-        return Finish(b, 1400.f, 0.10f, 5000.f);
-    }
-    case Id::Bolt: {                     // up, back, forward, down: four knocks of heavy metal
-        Buf b(0.62f);
-        Click(b, 0.f, 0.7f, 1300.f, 131);
-        Click(b, 0.13f, 0.9f, 1000.f, 132);
-        Noise(b, 0.14f, 0.10f, 0.22f, 1500.f, 6000.f, 0.04f, 0.01f, -1.f, -1.f, 133);
-        Click(b, 0.33f, 1.0f, 1150.f, 134);
-        Click(b, 0.46f, 0.7f, 1500.f, 135);
-        return Finish(b, 1400.f, 0.10f, 4500.f);
-    }
-    case Id::Shell: {                    // a shell pushed into the tube
-        Buf b(0.16f);
-        Noise(b, 0.f, 0.06f, 0.3f, 800.f, 3500.f, 0.03f, 0.01f, -1.f, -1.f, 141);
-        Click(b, 0.05f, 1.0f, 1250.f, 142);
-        Tone(b, 0.05f, 0.05f, 0.4f, 300.f, 200.f, 0.02f, 0.0005f);
-        return Finish(b, 1300.f, 0.10f, 4500.f);
-    }
     case Id::Break: {                    // a launcher broken open or shut
         Buf b(0.30f);
         Click(b, 0.f, 1.0f, 800.f, 151);
         Tone(b, 0.f, 0.12f, 0.7f, 180.f, 90.f, 0.04f, 0.001f);
         Click(b, 0.09f, 0.5f, 1700.f, 152);
-        return Finish(b, 1500.f, 0.10f, 4500.f);
+        return Softened(Finish(b, 1500.f, 0.10f, 4500.f));
     }
-    case Id::Draw: {                     // cloth, and a breath of sparkle
-        Buf b(0.30f);
-        Noise(b, 0.f, 0.22f, 1.0f, 700.f, 3000.f, 0.08f, 0.04f, 1500.f, 6000.f, 161);
-        Bell(b, 0.10f, 0.05f, 3951.f, 0.08f);
-        Bell(b, 0.15f, 0.04f, 5274.f, 0.07f);
-        return Finish(b, 900.f, 0.30f, 5000.f);
-    }
-    // v77: the user still found these high: they are a soft glass voice now, an octave and more below the bells they
-    // were, with a long soft echo. All four equally loud; the kill a touch higher than the hit.
-    case Id::Hit: {                      // one soft low note: this shot found one
-        Buf b(0.24f);
-        Glass(b, 0.f, 1.0f, 466.f, 0.075f);
-        Noise(b, 0.f, 0.03f, 0.10f, 300.f, 1200.f, 0.008f, 0.001f, -1.f, -1.f, 171);
-        return Finish(b, kHitLoud, 0.55f, 2600.f);
-    }
-    case Id::Head: {                     // the same with a second voice a fifth above
-        Buf b(0.34f);
-        Glass(b, 0.f, 1.0f, 466.f, 0.10f);
-        Glass(b, 0.035f, 0.7f, 698.f, 0.12f);
-        return Finish(b, kHitLoud, 0.60f, 2800.f);
-    }
-    case Id::Kill: {                     // two notes, the second lower: it is down
-        Buf b(0.50f);
-        Glass(b, 0.f, 0.8f, 622.f, 0.14f);
-        Glass(b, 0.10f, 1.0f, 466.f, 0.20f);
-        Noise(b, 0.f, 0.12f, 0.12f, 200.f, 1200.f, 0.05f, 0.002f, -1.f, -1.f, 181);    // a puff of snow
-        return Finish(b, kHitLoud, 0.65f, 2800.f);
-    }
+    // Crisp, distinct confirmation cues that cut through gunfire without long ringing tails.
     case Id::Parry: {                    // sent back: two notes rising out of a low breath
         Buf b(0.46f);
         Tone(b, 0.f, 0.20f, 0.5f, 140.f, 233.f, 0.09f, 0.02f);
@@ -356,22 +228,4 @@ inline std::vector<int16_t> Make(Id id) {
     return std::vector<int16_t>(size_t(kRate / 20), 0);
 }
 
-// A short reflection and two parallel low-pass paths soften the transient.
-inline std::vector<int16_t> Refined(Id id) {
-    auto x=Make(id);
-    constexpr float cutoff[]={.14f,.31f,.35f,.74f,.24f,.49f,.40f,.29f,.27f};
-    const int n=int(id);
-    const float a=n<9?cutoff[n]:.44f;
-    float low=0,body=0;
-    const size_t delay=n==0?570:910;
-    for(size_t i=0;i<x.size();++i){
-        low+=a*(x[i]-low);
-        body+=.065f*(low-body);
-        const float echo=i>=delay?x[i-delay]*.065f:0.f;
-        float y=low*.95f+body*(n==0?.30f:.11f)+echo;
-        if(n==0) y*=.34f+.60f*std::exp(-float(i)/2400.f);
-        x[i]=int16_t(std::clamp(y,-32500.f,32500.f));
-    }
-    return x;
-}
 } // namespace scit::shooter::sfx

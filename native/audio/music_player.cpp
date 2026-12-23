@@ -1,10 +1,13 @@
 #include "audio/music_player.hpp"
+#include "audio/old_sounds.hpp"
 
 #include "audio/audio_config.hpp"
+#include "audio/hall.hpp"
 #include "audio/playlist.hpp"
 #include "core/plugin_main.hpp"
 #include "diagnostics/logger.hpp"
 #include "game/game_api.hpp"
+#include "gameplay/heroes.hpp"
 #include "gameplay/random_chapter.hpp"
 #include "hooks/hook_manager.hpp"
 #include "random/hard_version.hpp"
@@ -62,6 +65,12 @@ using PFN_GetTime = int(__stdcall*)(void* p, unsigned* v, unsigned unit);
 using PFN_SetPosition = int(__stdcall*)(void* channel, unsigned v, unsigned unit);
 using PFN_OpenState = int(__stdcall*)(void* sound, int* state, unsigned* percent, bool* starving, bool* busy);
 constexpr unsigned kMs = 1;   // FMOD_TIMEUNIT_MS
+// The hall (hall.hpp), through FMOD's C functions.
+using PFN_MakeDsp = int(__stdcall*)(void* system, int type, void** dsp);
+using PFN_SetDsp = int(__stdcall*)(void* dsp, int index, float value);
+using PFN_AddDsp = int(__stdcall*)(void* channel, int index, void* dsp);
+using PFN_RemoveDsp = int(__stdcall*)(void* channel, void* dsp);
+using PFN_ReleaseDsp = int(__stdcall*)(void* dsp);
 
 constexpr unsigned kLoopOff = 0x1, kLoopNormal = 0x2, k2D = 0x8, kCreateStreamFlag = 0x80, kAccurateTime = 0x4000, kNonBlocking = 0x10000;
 
@@ -73,7 +82,7 @@ struct ExInfo {
 static_assert(sizeof(ExInfo) == 148);
 constexpr size_t kExIgnoreSetFileSystem = 128;
 
-uintptr_t g_origPlay = 0, g_origStop = 0, g_origUpdate = 0, g_origCreateStream = 0;
+uintptr_t g_origPlay = 0, g_origStop = 0, g_origUpdate = 0, g_origCreateStream = 0, g_origCreateSound = 0;
 PFN_CreateStream g_createStream = nullptr, g_createSound = nullptr;
 PFN_IsPlaying g_isPlaying = nullptr;
 PFN_SetMode g_setMode = nullptr;
@@ -85,6 +94,11 @@ PFN_SetVolume g_setVolume = nullptr;
 PFN_GetTime g_getPosition = nullptr, g_getLength = nullptr;
 PFN_SetPosition g_setPosition = nullptr;
 PFN_OpenState g_openState = nullptr;
+PFN_MakeDsp g_makeDsp = nullptr;   // all five, or none
+PFN_SetDsp g_setDsp = nullptr;
+PFN_AddDsp g_addDsp = nullptr;
+PFN_RemoveDsp g_removeDsp = nullptr;
+PFN_ReleaseDsp g_releaseDsp = nullptr;
 float g_armedPitch = 0.f;
 bool g_pitched = false;
 bool g_installed = false;
@@ -104,14 +118,17 @@ Deck g_deck;                     // v35: what plays next, and where an interrupt
 unsigned g_lastMs = 0, g_lengthMs = 0;   // how far the current track is, and its length (0 unknown)
 unsigned g_diedAt = ~0u;         // where the current track stopped without the game or us asking
 float g_volume = 1.f;            // the volume the game gave its music channel: our next one gets the same
-// v53: FMOD's MIDI player (Windows' gm.dls) is far quieter than an mp3, so MIDI files play this much louder.
-// v68: still "way too low at 100%" for the user at 2.2: 4 (another 5 dB).
-constexpr float kMidiGain = 4.0f;
+// Loudness of FMOD's MIDI player (Windows' gm.dls plays far quieter than an mp3), times the player's own setting (music_midi_boost, 0.5-2).
+// The mod's own pieces are all written to one loudness (tools/make_music.py: -14 LUFS at a gain of 4, the hall included); a limiter comes after it.
+constexpr float kMidiGainExternal = 3.0f;
+constexpr float kMidiGainOwn = 5.6f;
 float g_given = -1.f;            // what the mod last gave the channel, to tell its own volume from one the game set
+bool g_restartNow = false;
 float GainOf(const std::wstring& path) {
     const size_t n = path.size();
     auto ends = [&](const wchar_t* e) { const size_t k = wcslen(e); return n > k && _wcsicmp(path.c_str() + n - k, e) == 0; };
-    return ends(L".mid") || ends(L".midi") ? kMidiGain : 1.f;
+    if (!ends(L".mid") && !ends(L".midi")) return 1.f;
+    return (OwnPiece(path) ? kMidiGainOwn : kMidiGainExternal) * std::clamp(core::PluginMain::Instance().GetConfig().music_midi_boost, 0.5f, 2.0f);
 }
 enum class Fade { None, Out, In } g_fade = Fade::None;
 double g_fadeSince = 0;
@@ -197,7 +214,7 @@ std::vector<Track> Scan(const wchar_t* sub) {
 }
 
 struct Library {
-    std::vector<Track> classic, midi, custom;
+    std::vector<Track> classic, midi, custom, rosso;
     double scanned = -100.0;
 };
 Library& Lib() {
@@ -209,27 +226,36 @@ Library& Lib() {
         lib.midi = Scan(L"midi");
         if (lib.midi.empty()) lib.midi = Scan(L"carols");   // v35: the mod's own, for players without MIDI files
         lib.custom = Scan(L"custom");
+        lib.rosso = Scan(L"rosso");
         lib.scanned = Now();
     }
     return lib;
 }
 
+// The soundtrack that plays: the setting. In the Definitive edition kGame goes by the level's own game.
+int SourceNow() {
+    const int s = core::PluginMain::Instance().GetConfig().music_source;
+    if (!core::kDefinitive) return s == kGame && gameplay::heroes::RossoLevel() && !Lib().rosso.empty() ? int(kRosso) : std::clamp(s, 0, kSourceCount - 1);   // the game's own music: Rosso's in his levels
+    if (s == kHdGame) return kGame;
+    if (s != kGame || !game::LevelShown()) return std::clamp(s, 0, int(kRosso));
+    if (gameplay::heroes::RossoLevel()) return Lib().rosso.empty() ? kGame : kRosso;
+    uint32_t old = 0;
+    const uint8_t* session = game::Session();
+    const bool of2002 = session && game::ReadU32(session + game::kSessClassic, old) && (old & 0xFF) == 1;
+    return of2002 && !Lib().classic.empty() ? kClassic : kGame;
+}
+
 // The tracks for a source in the front end (menus) or in a level. Classic "Menu" tracks play only in menus;
 // when a source has nothing for the context the game's track is used.
-// v52: where the game is, for Carols: the menus, a level by its chapter and number, or the end of one.
+// Where the game is, for the mod's own soundtracks: the menus, a level, or the end of one.
 CarolPlace PlaceNow(bool inLevel) {
     if (g_test) { CarolPlace p = g_test->place ? g_test->place() : CarolPlace{}; p.inLevel = inLevel; return p; }
     CarolPlace p;
     p.inLevel = inLevel;
     int e = 0, l = 0;
     if (!inLevel || !game::SessionLevel(e, l)) return p;
-    p.level = l;
-    p.chapter = e;
-    if (e == gameplay::random_chapter::kEpisode) {
-        const int id = gameplay::random_chapter::CurrentHard();
-        p.chapter = id % 10;
-        p.home = scit::random::IsHome(id);
-    }
+    p.number = e ? (e - 1) * 4 + l : l;   // chapter 0: Classic Mode, its levels in one row
+    if (e == gameplay::random_chapter::kEpisode) p = PlaceInChapter(gameplay::random_chapter::CurrentHard(), l);
     uint32_t done = 0;
     if (auto* w = static_cast<uint8_t*>(game::World())) p.complete = game::InLevel() && game::ReadU32(w + 0x1C4, done) && (done & 0xFF);   // the game's own flag (modes.cpp)
     return p;
@@ -258,10 +284,13 @@ std::vector<Track> TracksFor(int source, bool inLevel) {
         if (inLevel || out.empty()) { addGame(); for (const auto& t : lib.midi) out.push_back(t); }
         break;
     case kCustom: out = lib.custom; break;
+    case kRosso: out = lib.rosso; break;
     case kCarols:
-    case kWinter: {   // one piece: it goes round until Santa is somewhere else
+    case kWinter:
+    case kFireside: {   // one piece: it goes round until Santa is somewhere else
         Track t;
-        t.path = MusicFolder() + L"\\carols\\" + CarolFile(PlaceNow(inLevel), source == kWinter);
+        const int style = source == kWinter ? kStyleNocturne : source == kFireside ? kStyleFireside : kStyleStarlight;
+        t.path = MusicFolder() + L"\\carols\\" + CarolFile(PlaceNow(inLevel), style);
         t.menu = !inLevel;
         if (g_test || GetFileAttributesW(t.path.c_str()) != INVALID_FILE_ATTRIBUTES) out.push_back(std::move(t));
         break;
@@ -273,8 +302,8 @@ std::vector<Track> TracksFor(int source, bool inLevel) {
 }
 
 const char* SourceName(int s) {
-    static const char* n[] = { "game OST", "classic OST", "classic + game OST", "Christmas MIDI", "everything", "custom folder", "carols", "winter carols" };
-    return s >= 0 && s < kSourceCount ? n[s] : "?";
+    static const char* n[] = { "Original OST", "Classic 2002 OST", "Classic + Original", "Christmas MIDI", "Everything", "Custom folder", "Starlight", "Nocturne", "Fireside" };
+    return s >= 0 && s < kSourceCount ? n[s] : s == kRosso ? "Rosso Rabbit" : "?";
 }
 
 std::string Narrow(const std::wstring& w) {
@@ -293,6 +322,29 @@ void CloseSound(void* snd) {
 bool Alive(void* ch) {
     bool on = false;
     return ch && g_isPlaying && g_isPlaying(ch, &on) == 0 && on;   // a paused channel counts
+}
+// The mod's own pieces sound in a hall: an echo and then a limiter on their channel, each channel its own pair for as long as it lives.
+struct Room { void* channel; void* parts[2]; };
+std::vector<Room> g_rooms;
+void CloseRooms() {
+    std::erase_if(g_rooms, [](const Room& r) {
+        if (Alive(r.channel)) return false;
+        for (void* d : r.parts) if (d) { g_removeDsp(r.channel, d); g_releaseDsp(d); }
+        return true;
+    });
+}
+void GiveRoom(void* ch, const std::wstring& path) {
+    if (!ch || !g_makeDsp || !OwnPiece(path)) return;
+    CloseRooms();
+    Room r{ ch, {} };
+    const auto add = [&](void*& d, int type, const auto& values) {
+        if (g_makeDsp(g_system, type, &d) != 0 || !d) { d = nullptr; return; }
+        for (const auto& v : values) g_setDsp(d, v.index, v.value);
+        g_addDsp(ch, 0, d);   // 0: after everything that is there, the volume too
+    };
+    add(r.parts[0], hall::kDspType, hall::Params(hall::kAmount));
+    add(r.parts[1], hall::kLimiterType, hall::kLimiter);
+    g_rooms.push_back(r);
 }
 void Park(const std::wstring& path, void* sound, void* ch) {
     if (Alive(ch)) { if (g_setPaused) g_setPaused(ch, 1); else reinterpret_cast<PFN_Stop>(g_origStop)(ch); }
@@ -417,6 +469,7 @@ int PlayInto(const Deck::Cue& cue, void* group, int paused, void** outChannel, i
         if (ours) CloseSound(snd);
         return r;
     }
+    if (ours) GiveRoom(ch, t.path);
     Began(t, ours ? snd : nullptr, ch, snd, source, inLevel, from);
     // More than one track: let this one end so the next can start. One track: loop it, like the game.
     const size_t n = TracksFor(source, inLevel).size();
@@ -466,6 +519,7 @@ bool PrepDone() {
         if (r != 0 || state == 2 || Now() - p.since > 5.0) { p.stage = Prep::Failed; return true; }
         if (state != 0 && state != 6) return false;   // ready, or playing (the game's own track)
         if (reinterpret_cast<PFN_PlaySound>(g_origPlay)(g_system, p.sound, g_group, 1, &p.channel) != 0 || !p.channel) { p.channel = nullptr; p.stage = Prep::Failed; return true; }
+        if (!game) GiveRoom(p.channel, p.cue.track.path);
         if (game) p.cue.ms = 0;   // it was stopped, and a seek would hold up everything: from its beginning
         p.stage = Prep::Seeking;
     }
@@ -540,6 +594,14 @@ int __stdcall HookCreateStream(void* system, const char* name, unsigned mode, vo
     return r;
 }
 
+// The sound effects are made here, a file each, in the background.
+int __stdcall HookCreateSound(void* system, const char* name, unsigned mode, void* exinfo, void** sound) {
+    const auto create = reinterpret_cast<PFN_CreateStream>(g_origCreateSound);
+    const int r = create(system, name, mode, exinfo, sound);
+    if (r == 0 && sound && *sound && !exinfo) old_sounds::OnCreate(system, name, mode, *sound, create);
+    return r;
+}
+
 int __stdcall HookPlaySound(void* system, void* sound, void* group, int paused, void** channel) {
     void* playlist = AudioMixer::Instance().PlaylistGroup();
     // Music: one of the game's music streams (in-level music, 0x514170: played straight into the music category
@@ -547,7 +609,9 @@ int __stdcall HookPlaySound(void* system, void* sound, void* group, int paused, 
     const bool music = sound && !g_inPlayHook && sound != g_ourSound &&
                        (g_musicStreams.count(sound) || (playlist && group == playlist));
     if (!music) {
-        const int r = reinterpret_cast<PFN_PlaySound>(g_origPlay)(system, sound, group, paused, channel);
+        void* mine = sound ? old_sounds::For(sound) : sound;
+        int r = reinterpret_cast<PFN_PlaySound>(g_origPlay)(system, mine, group, paused, channel);
+        if (r != 0 && mine != sound) r = reinterpret_cast<PFN_PlaySound>(g_origPlay)(system, sound, group, paused, channel);   // still being read
         if (g_armedPitch > 0.f && r == 0 && channel && *channel && g_setPitch) g_pitched |= g_setPitch(*channel, g_armedPitch) == 0;
         return r;
     }
@@ -557,12 +621,12 @@ int __stdcall HookPlaySound(void* system, void* sound, void* group, int paused, 
     if (g_logPlays < 6) {
         ++g_logPlays;
         diagnostics::Logger::Instance().Log(LogLevel::Info, "music", "the game plays its music (%s, %s)",
-            SourceName(std::clamp(core::PluginMain::Instance().GetConfig().music_source, 0, kSourceCount - 1)),
+            SourceName(SourceNow()),
             InLevel() ? "level" : "menus");
     }
     if (sound != g_ourSound) g_gameSound = sound;
     g_gameStopped = false;
-    const int source = std::clamp(core::PluginMain::Instance().GetConfig().music_source, 0, kSourceCount - 1);
+    const int source = SourceNow();
     const bool inLevel = InLevel();
     // v36: ours plays already and belongs here: the game gets that channel, and nothing is opened again.
     if (source != kGame && sameGroup && channel && g_ourSound && Playing() && TrackFits(source, inLevel)) {
@@ -610,9 +674,13 @@ void Tick() {
     g_lastTick = now;
     void* group = g_group;
     if (!group || !g_system || g_gameStopped || !g_gameSound) return;
-    const int source = std::clamp(core::PluginMain::Instance().GetConfig().music_source, 0, kSourceCount - 1);
+    const int source = SourceNow();
     const bool inLevel = InLevel();
     if (g_loopFix && g_channel && g_setMode) { g_setMode(g_channel, kLoopOff); g_loopFix = false; }
+    if (g_restartNow) {
+        g_restartNow = false;
+        if (g_channel && g_setPosition) { g_setPosition(g_channel, 0, kMs); g_lastMs = 0; }
+    }
 
     const bool playing = Playing();
     if (playing) {
@@ -620,14 +688,15 @@ void Tick() {
         if (g_fade == Fade::None && g_getVolume && g_activeSource >= 0) {
             float v = g_volume;
             const float gain = GainOf(g_current);
-            if (g_getVolume(g_channel, &v) == 0 && (gain == 1.f || std::fabs(v - g_given) > 1e-4f)) {   // the game's own volume
-                g_volume = v;
-                if (gain != 1.f && g_setVolume) g_setVolume(g_channel, g_given = v * gain);
+            if (g_getVolume(g_channel, &v) == 0) {
+                if (gain == 1.f || std::fabs(v - g_given) > 1e-4f) g_volume = v;
+                const float want = g_volume * gain;
+                if (g_setVolume && std::fabs(want - g_given) > 1e-4f && gain != 1.f) g_setVolume(g_channel, g_given = want);
             }
         }
         // Another soundtrack, or the front end / level changed.
-        // v52: with Carols also another level, or the end of this one.
-        const bool moved = previewSource>=0 || source != g_activeSource || inLevel != g_activeLevel || ((source == kCarols || source == kWinter) && !TrackFits(source, inLevel));
+        // Curated carol sets also switch when moving to another level or results screen.
+        const bool moved = previewSource >= 0 || source != g_activeSource || inLevel != g_activeLevel || (IsCuratedCarol(source) && !TrackFits(source, inLevel));
         if (moved && !TrackFits(source, inLevel)) {
             if (g_fade != Fade::Out) { g_fade = Fade::Out; g_fadeSince = Now(); }
             g_soon = false;
@@ -696,6 +765,15 @@ int __stdcall HookUpdate(void* studio) {
     return r;
 }
 
+void FindDsp(uintptr_t make, uintptr_t set, uintptr_t add, uintptr_t remove, uintptr_t release) {
+    if (!make || !set || !add || !remove || !release) return;
+    g_makeDsp = reinterpret_cast<PFN_MakeDsp>(make);
+    g_setDsp = reinterpret_cast<PFN_SetDsp>(set);
+    g_addDsp = reinterpret_cast<PFN_AddDsp>(add);
+    g_removeDsp = reinterpret_cast<PFN_RemoveDsp>(remove);
+    g_releaseDsp = reinterpret_cast<PFN_ReleaseDsp>(release);
+}
+
 // The exe's import slot for `func` from `dll` is already bound into that module.
 bool ImportBound(const char* dll, const char* func) {
     const auto exe = reinterpret_cast<const uint8_t*>(GetModuleHandleW(nullptr));
@@ -729,33 +807,78 @@ bool DisarmPitch() { g_armedPitch = 0.f; return g_pitched; }
 
 std::wstring MusicFolder() { return GameDir() + L"\\scit-music"; }
 
-void EndPreview(){previewSource=-1;previewPath.clear();}
-std::wstring TrackTitle(){
-    if(g_current.empty())return L"Original soundtrack";
-    auto name=g_current.substr(g_current.find_last_of(L"\\/")+1);
-    return name.substr(0,name.find_last_of(L'.'));
-}
-void Browse(int direction){
-    const int source=core::PluginMain::Instance().GetConfig().music_source;
-    const auto was=previewPath.empty()?g_current:previewPath;
-    EndPreview();
-    if(source==kGame)return;
-    auto list=TracksFor(source,InLevel());
-    if(source==kCarols || source==kWinter){
-        for(int i=0;i<20;++i){
-            auto path=MusicFolder()+L"\\carols\\"+(source==kWinter?kWinterLevels[i]:kCarolLevels[i]);
-            if(GetFileAttributesW(path.c_str())!=INVALID_FILE_ATTRIBUTES && path!=list.front().path)list.push_back({path,false});
+void EndPreview() { previewSource = -1; previewPath.clear(); }
+bool IsPreviewing() { return previewSource >= 0 && !previewPath.empty(); }
+void RestartTrack() { g_restartNow = true; }
+
+std::vector<Track> BrowseList(int source) {
+    if (IsCuratedCarol(source)) {
+        const int style = source == kWinter ? kStyleNocturne : source == kFireside ? kStyleFireside : kStyleStarlight;
+        std::vector<Track> out;
+        for (const std::wstring& name : CarolCatalog(style)) {
+            auto path = MusicFolder() + L"\\carols\\" + name;
+            if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) out.push_back({ std::move(path), false });
         }
+        return out;
     }
-    std::erase_if(list,[](const Track& t){return t.path.empty();});
-    if(list.empty())return;
-    int n=int(list.size()),at=0;
-    for(int i=0;i<n;++i)if(list[i].path==was)at=i;
-    previewSource=source;
-    previewPath=list[(at+direction+n)%n].path;
+    auto list = TracksFor(source, InLevel());
+    std::erase_if(list, [](const Track& t) { return t.path.empty(); });
+    return list;
+}
+
+std::wstring TrackTitle() {
+    if (g_current.empty()) return L"Original OST";
+    return CleanTrackName(g_current);
+}
+
+std::wstring TrackContext() {
+    if (IsPreviewing()) {
+        int at = 0, total = 0;
+        if (PreviewIndex(at, total)) return L"Preview " + std::to_wstring(at + 1) + L"/" + std::to_wstring(total);
+        return L"Preview";
+    }
+    const int source = SourceNow();
+    if (!IsCuratedCarol(source)) return InLevel() ? L"In level" : L"Menu";
+    const CarolPlace p = PlaceNow(InLevel());
+    if (!p.inLevel) return L"Menu";
+    if (p.set == LevelSet::Night) return p.complete ? L"Results" : L"Long Night";
+    const SetPieces& s = kSetPieces[int(p.set)];
+    if (p.complete) return p.number >= s.endFrom ? L"The end" : L"Results";
+    if (p.number < 1 || p.number > s.count) return L"In level";
+    static const wchar_t* const names[4] = { L"Level ", L"The Long Way Home ", L"Door ", L"Rosso Rabbit " };
+    return names[int(p.set)] + (p.set == LevelSet::Advent || p.set == LevelSet::Rosso ? std::to_wstring(p.number)
+                                                                                    : std::to_wstring((p.number + 3) / 4) + L"-" + std::to_wstring((p.number + 3) % 4 + 1));
+}
+
+bool PreviewIndex(int& at, int& total) {
+    const int source = SourceNow();
+    if (source == kGame) return false;
+    const auto list = BrowseList(source);
+    if (list.empty()) return false;
+    total = int(list.size());
+    const auto& cur = previewPath.empty() ? g_current : previewPath;
+    at = 0;
+    for (int i = 0; i < total; ++i) {
+        if (list[i].path == cur) { at = i; break; }
+    }
+    return true;
+}
+
+void Browse(int direction) {
+    const int source = SourceNow();
+    const auto was = previewPath.empty() ? g_current : previewPath;
+    EndPreview();
+    if (source == kGame) return;
+    auto list = BrowseList(source);
+    if (list.empty()) return;
+    int n = int(list.size()), at = 0;
+    for (int i = 0; i < n; ++i) if (list[i].path == was) at = i;
+    previewSource = source;
+    previewPath = list[(at + direction + n) % n].path;
 }
 
 int TrackCount(int source) {
+    if (IsCuratedCarol(source)) return int(BrowseList(source).size());
     int n = 0;
     for (const auto& t : TracksFor(source, true)) n += t.path.empty() ? 0 : 1;
     for (const auto& t : TracksFor(source, false)) n += (t.path.empty() || !t.menu) ? 0 : 1;
@@ -776,6 +899,7 @@ void UseForTests(const TestHooks& t) {
     g_setPosition = reinterpret_cast<PFN_SetPosition>(t.setPosition);
     g_getLength = reinterpret_cast<PFN_GetTime>(t.getLength);
     g_openState = reinterpret_cast<PFN_OpenState>(t.openState);
+    FindDsp(t.makeDsp, t.setDsp, t.addDsp, t.removeDsp, t.releaseDsp);
 }
 int TestCreate(void* system, const char* name, void** sound) { return HookCreateStream(system, name, 0, nullptr, sound); }
 int TestPlay(void* system, void* sound, void* group, void** channel) { return HookPlaySound(system, sound, group, 1, channel); }
@@ -799,6 +923,8 @@ void InstallEarly() {
     g_setPosition = reinterpret_cast<PFN_SetPosition>(GetProcAddress(fmod, kSetPosition));
     g_getLength = reinterpret_cast<PFN_GetTime>(GetProcAddress(fmod, kGetLength));
     g_openState = reinterpret_cast<PFN_OpenState>(GetProcAddress(fmod, kOpenState));
+    const auto c = [fmod](const char* name) { return reinterpret_cast<uintptr_t>(GetProcAddress(fmod, name)); };
+    FindDsp(c("FMOD_System_CreateDSPByType"), c("FMOD_DSP_SetParameterFloat"), c("FMOD_Channel_AddDSP"), c("FMOD_Channel_RemoveDSP"), c("FMOD_DSP_Release"));
     if (!g_createStream || !g_isPlaying || !g_setMode || !g_release) return;
     auto& hm = hooks::HookManager::Instance();
     const uintptr_t exe = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
@@ -809,6 +935,8 @@ void InstallEarly() {
                            reinterpret_cast<uintptr_t>(&HookPlaySound), &g_origPlay)) return;
     if (!hm.InstallIatHook("fmod_studio_update", "music", exe, kStudioDll, kStudioUpdate,
                            reinterpret_cast<uintptr_t>(&HookUpdate), &g_origUpdate)) return;
+    if ((core::kDefinitive || old_sounds::Here(old_sounds::kRosso)) && ImportBound(kFmodDll, kCreateSound))
+        hm.InstallIatHook("fmod_create_sound", "music", exe, kFmodDll, kCreateSound, reinterpret_cast<uintptr_t>(&HookCreateSound), &g_origCreateSound);
     g_installed = true;
 }
 

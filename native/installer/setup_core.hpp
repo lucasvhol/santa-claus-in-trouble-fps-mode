@@ -35,84 +35,27 @@ struct Look {
     bool running = false;       // the game, from this folder
     bool writable = false;
     int chaptersReady = 0, chapters = 0;
+    bool extraLevels = true;    // the settings say that the mod's own levels are wanted
+    bool blizzardLevels = false;   // Blizzard's settings say so
+    bool rosso = false;         // Rosso Rabbit's levels are here
 };
-Look Inspect(const fs::path& dir);
+Look Inspect(const fs::path& dir, Part part = Part::Platform);
 bool IsOurProxy(const fs::path& dll);
 void AcceptExeForTests(const std::string& sha256);   // the tests have no game: a stand-in exe
 std::string FileProductVersion(const fs::path& file);
 
 // ---- install and uninstall ----
-// v35: the mod's own carols (assets/carols; resources 110.. of the installer, in this order).
-inline constexpr const wchar_t* kCarols[] = {
-    L"scit-music\\carols\\Angels We Have Heard on High.mid",
-    L"scit-music\\carols\\Auld Lang Syne.mid",
-    L"scit-music\\carols\\Away in a Manger.mid",
-    L"scit-music\\carols\\Carol of the Bells.mid",
-    L"scit-music\\carols\\Deck the Halls.mid",
-    L"scit-music\\carols\\God Rest Ye Merry Gentlemen.mid",
-    L"scit-music\\carols\\Good King Wenceslas.mid",
-    L"scit-music\\carols\\Greensleeves.mid",
-    L"scit-music\\carols\\Hark the Herald Angels Sing.mid",
-    L"scit-music\\carols\\Homeward 01 - Jingle Bells.mid",
-    L"scit-music\\carols\\Homeward 02 - Deck the Halls.mid",
-    L"scit-music\\carols\\Homeward 03 - Good King Wenceslas.mid",
-    L"scit-music\\carols\\Homeward 04 - We Wish You a Merry Christmas.mid",
-    L"scit-music\\carols\\Homeward 05 - O Christmas Tree.mid",
-    L"scit-music\\carols\\Homeward 06 - Greensleeves.mid",
-    L"scit-music\\carols\\Homeward 07 - Carol of the Bells.mid",
-    L"scit-music\\carols\\Homeward 08 - Away in a Manger.mid",
-    L"scit-music\\carols\\Homeward 09 - We Three Kings.mid",
-    L"scit-music\\carols\\Homeward 10 - God Rest Ye Merry Gentlemen.mid",
-    L"scit-music\\carols\\Homeward 11 - O Come O Come Emmanuel.mid",
-    L"scit-music\\carols\\Homeward 12 - Hark the Herald Angels Sing.mid",
-    L"scit-music\\carols\\Homeward 13 - Jolly Old Saint Nicholas.mid",
-    L"scit-music\\carols\\Homeward 14 - Santa Comes Tomorrow.mid",
-    L"scit-music\\carols\\Homeward 15 - I Saw Three Ships.mid",
-    L"scit-music\\carols\\Homeward 16 - Angels We Have Heard on High.mid",
-    L"scit-music\\carols\\Homeward 17 - Auld Lang Syne.mid",
-    L"scit-music\\carols\\Homeward 18 - O Come All Ye Faithful.mid",
-    L"scit-music\\carols\\Homeward 19 - The First Noel.mid",
-    L"scit-music\\carols\\Homeward 20 - Silent Night.mid",
-    L"scit-music\\carols\\I Saw Three Ships.mid",
-    L"scit-music\\carols\\Jingle Bells.mid",
-    L"scit-music\\carols\\Jolly Old Saint Nicholas.mid",
-    L"scit-music\\carols\\Joy to the World.mid",
-    L"scit-music\\carols\\O Christmas Tree.mid",
-    L"scit-music\\carols\\O Come All Ye Faithful.mid",
-    L"scit-music\\carols\\O Come O Come Emmanuel.mid",
-    L"scit-music\\carols\\Santa Comes Tomorrow.mid",
-    L"scit-music\\carols\\Silent Night.mid",
-    L"scit-music\\carols\\The First Noel.mid",
-    L"scit-music\\carols\\We Three Kings.mid",
-    L"scit-music\\carols\\We Wish You a Merry Christmas.mid",
-    L"scit-music\\carols\\While Shepherds Watched.mid",
-    L"scit-music\\carols\\Winter 01 - The First Noel.mid",
-    L"scit-music\\carols\\Winter 02 - O Come O Come Emmanuel.mid",
-    L"scit-music\\carols\\Winter 03 - Carol of the Bells.mid",
-    L"scit-music\\carols\\Winter 04 - Silent Night.mid",
-    L"scit-music\\carols\\Winter 05 - Greensleeves.mid",
-    L"scit-music\\carols\\Winter 06 - God Rest Ye Merry Gentlemen.mid",
-    L"scit-music\\carols\\Winter 07 - We Three Kings.mid",
-    L"scit-music\\carols\\Winter 08 - Away in a Manger.mid",
-    L"scit-music\\carols\\Winter 09 - Angels We Have Heard on High.mid",
-    L"scit-music\\carols\\Winter 10 - O Come All Ye Faithful.mid",
-    L"scit-music\\carols\\Winter 11 - Hark the Herald Angels Sing.mid",
-    L"scit-music\\carols\\Winter 12 - Auld Lang Syne.mid",
-    L"scit-music\\carols\\Winter 13 - Good King Wenceslas.mid",
-    L"scit-music\\carols\\Winter 14 - While Shepherds Watched.mid",
-    L"scit-music\\carols\\Winter 15 - O Christmas Tree.mid",
-    L"scit-music\\carols\\Winter 16 - I Saw Three Ships.mid",
-    L"scit-music\\carols\\Winter 17 - Joy to the World.mid",
-    L"scit-music\\carols\\Winter 18 - We Wish You a Merry Christmas.mid",
-    L"scit-music\\carols\\Winter 19 - Jingle Bells.mid",
-    L"scit-music\\carols\\Winter 20 - Deck the Halls.mid",
-    L"scit-music\\carols\\Winter 21 - Jolly Old Saint Nicholas.mid",
-    L"scit-music\\carols\\Winter 22 - Santa Comes Tomorrow.mid" };   // v69: the Winter versions (tools/make_laments.py)
+// The mod's own soundtracks (assets/carols; resources 110.. of the installer, in this order): all pieces of the first, the second and the third.
+std::vector<std::wstring> Music();
+// The arrangements that came with it before. They go when the new ones arrive, unless an older Blizzard in the same folder still plays them.
+std::vector<std::wstring> OldMusic();
 struct File { std::wstring name; const void* data = nullptr; size_t size = 0; };
 struct InstallOptions {
     std::string preset = "Recommended";   // for a new settings file only
     bool setAside = false;                // another mod's d3d9.dll may be moved out of the way
     Part part = Part::Platform;           // v65
+    int start = -1;                       // for a new settings file, Rewrapped's own choices: 0 all original, 1 all original with the new graphics, 2 its own way; -1: preset
+    int extraLevels = -1;                 // 1 / 0: with or without the mod's own levels, written into the settings there are too; -1: as it was
 };
 // All or nothing: on an error every file is as it was, and `error` says why in plain words.
 bool Install(const fs::path& dir, const std::vector<File>& files, const InstallOptions& o, std::wstring& error);
@@ -128,11 +71,20 @@ struct MusicAdded { int added = 0, there = 0; };   // there: a file of that name
 bool AddMusic(const fs::path& dir, const MusicFound& found, bool classic, MusicAdded& result, std::wstring& error);
 
 // ---- the extra chapters ----
-bool ChapterReady(const fs::path& dir, int id);
-std::vector<int> MissingChapters(const fs::path& dir);
+// Blizzard wants the files with its own creatures with them (random/blueprint_crowd.inc); the platform mod does not mind them.
+bool ChapterReady(const fs::path& dir, int id, Part part = Part::Platform);
+std::vector<int> MissingChapters(const fs::path& dir, Part part = Part::Platform);
 constexpr unsigned long long kChapterBytes = 64ull << 20;   // on average
 enum class Build { Done, Cancelled, Failed, NoSpace };
 // Runs the installed scit-levels.exe for every missing chapter, a few at a time. `progress`: 0..1, chapters done, total.
-Build BuildChapters(const fs::path& dir, const std::atomic<bool>& cancel, const std::function<void(double, int, int)>& progress, std::wstring& error);
+Build BuildChapters(const fs::path& dir, const std::atomic<bool>& cancel, const std::function<void(double, int, int)>& progress, std::wstring& error, Part part = Part::Platform);
+
+// Takes the mod's own levels out again (not Rosso's). While the other mod is installed their files stay: it can play them too.
+bool RemoveLevels(const fs::path& dir, std::wstring& error, Part part = Part::Platform);
+
+// ---- Rosso Rabbit's levels, made from the player's own copy of his game ----
+bool HasRosso(const fs::path& folder);   // his game is somewhere in this folder
+Build AddRosso(const fs::path& dir, const fs::path& from, const std::atomic<bool>& cancel, std::wstring& error);   // runs the installed scit-rosso.exe
+bool RemoveRosso(const fs::path& dir, std::wstring& error);
 
 } // namespace scit::setup

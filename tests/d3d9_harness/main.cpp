@@ -17,7 +17,31 @@ LRESULT CALLBACK HarnessWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 }
 
 
+// SCIT_UI_BACK=<file.bmp>: that picture behind the drawing instead of the made-up scene.
+bool DrawBack(IDirect3DDevice9* dev, UINT w, UINT h) {
+    char file[MAX_PATH]{};
+    if (!GetEnvironmentVariableA("SCIT_UI_BACK", file, sizeof file)) return false;
+    static IDirect3DSurface9* s = nullptr;
+    if (!s) {
+        HBITMAP b = static_cast<HBITMAP>(LoadImageA(nullptr, file, IMAGE_BITMAP, int(w), int(h), LR_LOADFROMFILE | LR_CREATEDIBSECTION));
+        HDC to = nullptr;
+        if (!b || FAILED(dev->CreateOffscreenPlainSurface(w, h, D3DFMT_X8R8G8B8, D3DPOOL_DEFAULT, &s, nullptr)) || FAILED(s->GetDC(&to))) return false;
+        HDC from = CreateCompatibleDC(to);
+        const HGDIOBJ was = SelectObject(from, b);
+        BitBlt(to, 0, 0, int(w), int(h), from, 0, 0, SRCCOPY);
+        SelectObject(from, was);
+        DeleteDC(from);
+        s->ReleaseDC(to);
+        DeleteObject(b);
+    }
+    IDirect3DSurface9* back = nullptr;
+    if (FAILED(dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back))) return false;
+    const bool ok = SUCCEEDED(dev->StretchRect(s, nullptr, back, nullptr, D3DTEXF_NONE));
+    back->Release();
+    return ok;
+}
 void DrawFakeScene(IDirect3DDevice9* dev, UINT w, UINT h) {
+    if (DrawBack(dev, w, h)) return;
     // Sky gradient, snowy ground and a few coloured blocks, so overlay
     // translucency can be judged against something game-like.
     dev->Clear(0, nullptr, D3DCLEAR_TARGET, D3DCOLOR_XRGB(40, 70, 120), 1.0f, 0);
@@ -239,6 +263,37 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
     // Test D3DPERF forwarding
     D3DPERF_BeginEvent(0xFFFFFFFF, L"HarnessFrame");
     D3DPERF_EndEvent();
+
+    // --leave: a window that shows (outside the screen, without the focus) is off the screen once the device is gone (0; else 31).
+    if (lpCmdLine && std::strstr(lpCmdLine, "--leave")) {
+        SetWindowPos(hwnd, HWND_BOTTOM, -4000, -4000, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        for (int i = 0; i < 30; ++i) {
+            if (SUCCEEDED(dev->BeginScene())) dev->EndScene();
+            dev->Present(nullptr, nullptr, nullptr, nullptr);
+            Sleep(16);
+        }
+        const bool shown = IsWindowVisible(hwnd) != FALSE;
+        dev->Release();
+        const bool hidden = !IsWindowVisible(hwnd);
+        d3d->Release();
+        const bool alive = IsWindow(hwnd) != FALSE;
+        DestroyWindow(hwnd);
+        return !shown ? 32 : hidden && alive ? 0 : 31;
+    }
+
+    // --hang draw | quit: stops for good while it draws, or after the device is gone. The watchdog has to end it (its exit code is
+    // the watchdog's; 30 = it was still there after a minute).
+    if (const char* hang = lpCmdLine ? std::strstr(lpCmdLine, "--hang ") : nullptr) {
+        for (int i = 0; i < 60; ++i) {
+            if (SUCCEEDED(dev->BeginScene())) dev->EndScene();
+            dev->Present(nullptr, nullptr, nullptr, nullptr);
+            Sleep(16);
+        }
+        if (!std::strncmp(hang + 7, "quit", 4)) { dev->Release(); d3d->Release(); }
+        Sleep(60000);
+        TerminateProcess(GetCurrentProcess(), 30);
+    }
 
     // --ui-shot <file.bmp>: 60 frames of the fake scene with the HUD (set SCIT_UI_PREVIEW), then one shot.
     if (lpCmdLine && std::strstr(lpCmdLine, "--ui-shot ")) {

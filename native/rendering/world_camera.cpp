@@ -3,6 +3,7 @@
 #include "diagnostics/logger.hpp"
 #include "game/game_api.hpp"
 #include "rendering/camera_math.hpp"
+#include "rendering/backdrop.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -30,6 +31,7 @@ using SetCameraFn = void(__thiscall*)(uint8_t* renderer, const float* place, flo
 SetCameraFn g_setCamera = nullptr;
 
 void __fastcall HookSetCamera(uint8_t* renderer, void*, const float* place, float fov) {
+    backdrop::GameFrame();   // before the game's snow field and world are drawn
     g_setCamera(renderer, place, fov);
     Mat proj{};
     memcpy(proj.m, renderer + 0x34, sizeof proj.m);
@@ -95,6 +97,21 @@ bool DepthTerms(float& a, float& b) {
     b = m[14] / std::fabs(m[11]);
     return std::isfinite(a) && std::isfinite(b) && b != 0.f;
 }
+bool Angles(float& yaw, float& pitch, float& fov) {
+    if (!g_have || std::abs(g_proj.m[5]) < 1e-5f) return false;
+    fov = 2.f*std::atan(std::abs(g_proj.m[11]/g_proj.m[5]))*57.29578f;
+    const float* m = g_vp.m;
+    const float horizontal = std::hypot(m[3],m[11]);
+    yaw = std::atan2(m[3],m[11])*57.29578f;
+    pitch = std::atan2(m[7],horizontal)*57.29578f;
+    return true;
+}
+
+bool ViewSpace(float aspect, float tanHalf, float (&m)[3][4]) {
+    float a, b;
+    return DepthTerms(a, b) && cammath::ViewSpace(g_vp, g_proj, aspect, tanHalf, m);
+}
+
 bool Ahead(const game::Vec3& p, float& ahead) {
     float a, b;
     if (!DepthTerms(a, b)) return false;

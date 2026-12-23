@@ -1,8 +1,16 @@
 #include "rendering/world_camera.hpp"
+#include "gameplay/first_person.hpp"
 #include "rendering/partner_santa.hpp"
 #include "rendering/foot_fit.hpp"
+#include "rendering/creature_skin.hpp"
 #include "rendering/suit.hpp"
+#include "rendering/backdrop.hpp"
 #include "menu/menu_tour.hpp"
+#include "rendering/hud_icons.hpp"
+#include "rendering/banners.hpp"
+#include "rendering/logos.hpp"
+#include "gameplay/collectibles.hpp"
+#include "gameplay/heroes.hpp"
 #include "proxy/d3d9_wrappers.hpp"
 #include "core/plugin_main.hpp"
 #include "diagnostics/logger.hpp"
@@ -19,6 +27,7 @@
 #include "overlay/overlay_renderer.hpp"
 #include "performance/frame_limiter.hpp"
 #include "performance/hitches.hpp"
+#include "performance/watchdog.hpp"
 #include "rendering/render_manager.hpp"
 #include "rendering/shader_ahead.hpp"
 #include "night/night.hpp"
@@ -165,6 +174,7 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9::CreateDevice(
         return hr;
     }
 
+    performance::watchdog::Leaving(false);
     HWND targetHwnd = localPP.hDeviceWindow ? localPP.hDeviceWindow : hFocusWindow;
     NoteScreen(targetHwnd, localPP.PresentationInterval);
     if (plugin.IsOverlayAllowed() && targetHwnd) {
@@ -185,18 +195,53 @@ WrappedD3D9Device::WrappedD3D9Device(IDirect3DDevice9* real, WrappedD3D9* parent
     if (parent_d3d9_) parent_d3d9_->AddRef();
 }
 
+// v98: the game takes its graphics down first and its window after that. In between a window as large as the screen, with nothing
+// behind it any more, lay over the desktop: the last picture could stay there. So the window goes first. Its messages go to
+// Windows alone meanwhile: the game would answer the lost focus with parts of itself that are being taken down.
+static void LeaveScreen(HWND w) {
+    if (!w || !IsWindow(w) || !IsWindowVisible(w)) return;
+    if (GetWindowThreadProcessId(w, nullptr) != GetCurrentThreadId()) { ShowWindowAsync(w, SW_HIDE); return; }
+    const ULONGLONG from = GetTickCount64();
+    const LONG_PTR own = SetWindowLongPtrA(w, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&DefWindowProcA));
+    if (GetWindowLongPtrW(w, GWL_EXSTYLE) & WS_EX_TOPMOST) SetWindowPos(w, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    ShowWindow(w, SW_HIDE);
+    if (own) SetWindowLongPtrA(w, GWLP_WNDPROC, own);
+    const bool gone = !IsWindowVisible(w);
+    Sleep(50);   // a few pictures of the desktop without it
+    diagnostics::Logger::Instance().Log(diagnostics::LogLevel::Info, "d3d9", "the window %s the screen (%d ms)", gone ? "left" : "did NOT leave", int(GetTickCount64() - from));
+}
+
 WrappedD3D9Device::~WrappedD3D9Device() {
+    // v98: everything the mod made is let go here. One picture left over kept the real device, and with it the screen, alive.
+    auto& log = diagnostics::Logger::Instance();
+    log.Log(diagnostics::LogLevel::Info, "d3d9", "the game lets go of the screen");
+    performance::watchdog::Leaving(true);
+    performance::watchdog::Mark("letting go of the mod's pictures");
+    ClipCursor(nullptr);
     overlay::OverlayRenderer::Instance().Shutdown();
     input::InputManager::Instance().DetachWindow();
+    LeaveScreen(focus_hwnd_);
+    rendering::hud_icons::Release();
+    rendering::banners::Release();
+    rendering::logos::Release();
+    rendering::suit::OnDeviceGone();
+    rendering::partner_santa::OnDeviceGone();
+    rendering::foot_fit::OnDeviceGone();
+    gameplay::first_person::OnDeviceGone();
+    shooter::view::OnDeviceGone();
+    rendering::backdrop::OnDeviceGone();
     rendering::shader_ahead::Release();
+    performance::watchdog::Mark("letting go of the screen device");
     if (real_) {
-        real_->Release();
+        const ULONG left = real_->Release();
         real_ = nullptr;
+        log.Log(left ? diagnostics::LogLevel::Warn : diagnostics::LogLevel::Info, "d3d9", "the screen device is gone (%lu held on to it)", left);
     }
     if (parent_d3d9_) {
         parent_d3d9_->Release();
         parent_d3d9_ = nullptr;
     }
+    performance::watchdog::Mark("after the screen device");
 }
 
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::QueryInterface(REFIID riid, void** ppvObj) {
@@ -218,6 +263,7 @@ ULONG STDMETHODCALLTYPE WrappedD3D9Device::Release() {
 }
 
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::TestCooperativeLevel() {
+    performance::watchdog::Beat();
     if (fake_not_reset_) {
         fake_not_reset_ = false;
         const HRESULT real = real_->TestCooperativeLevel();
@@ -250,8 +296,13 @@ UINT STDMETHODCALLTYPE WrappedD3D9Device::GetNumberOfSwapChains() { return real_
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::Reset(D3DPRESENT_PARAMETERS* pPresentationParameters) {
     auto& plugin = core::PluginMain::Instance();
     auto& cfg = plugin.GetConfig();
+    performance::watchdog::Mark("changing the screen");
     overlay::OverlayRenderer::Instance().OnDeviceLost();
     shooter::view::OnDeviceLost();   // v54
+    rendering::backdrop::OnReset();  // v85
+    rendering::hud_icons::Release();
+    rendering::banners::Release();
+    rendering::logos::Release();
 
     D3DPRESENT_PARAMETERS localPP{};
     if (pPresentationParameters) {
@@ -284,6 +335,10 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::Present(CONST RECT* pSourceRect, CO
         s_logged_present = true;
         diagnostics::Logger::Instance().Log(diagnostics::LogLevel::Info, "d3d9", "First Present() reached");
     }
+    static const bool s_watched = (performance::watchdog::Start(focus_hwnd_, core::PluginMain::Instance().GetBaseDirectory()), true);
+    (void)s_watched;
+    performance::watchdog::Beat();
+    performance::watchdog::Mark("the mod's part of the picture");
     const double t0 = NowMs();   // v43: where the time of this picture goes (the stutter record)
     static double s_end = t0;
     auto& plugin = core::PluginMain::Instance();
@@ -293,21 +348,29 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::Present(CONST RECT* pSourceRect, CO
         const bool open = input::InputManager::Instance().IsOverlayOpen();
         rendering::world_camera::OnFrameEnd();   // v10: the camera of the frame just drawn (ghost marker)
         rendering::partner_santa::OnFrameEnd(cfg);  // v14: my pose of this frame, for co-op
+        rendering::foot_fit::OnFrameEnd();
         auto& overlayR = overlay::OverlayRenderer::Instance();
         if (real_->TestCooperativeLevel() == D3D_OK) {
             overlayR.Preload(real_);   // v17: the art before it is needed
             rendering::suit::OnFrame(real_, cfg);
+            if (core::kDefinitive) { gameplay::heroes::Frame(); gameplay::collectibles::Frame(); }
+            rendering::hud_icons::OnFrame();
         }
-        if (real_->TestCooperativeLevel() == D3D_OK) shooter::view::Draw(real_);   // v54 Blizzard: the weapon, under the HUD
+        const bool inPage = menu::WeaponInPage();   // Blizzard's Settings show it on their page: after the page
+        if (!inPage && real_->TestCooperativeLevel() == D3D_OK) shooter::view::Draw(real_);   // v54 Blizzard: the weapon, under the HUD
         if (overlayR.WantsToDraw(cfg, open) && real_->TestCooperativeLevel() == D3D_OK) {
             overlayR.Render(real_, cfg, open);
         }
+        if (inPage && real_->TestCooperativeLevel() == D3D_OK) shooter::view::Draw(real_);
         menu::tour::Capture(real_);   // v16: a requested menu screenshot (menu_tour)
     }
 
+    rendering::backdrop::OnPresent();   // v85
     const double t1 = NowMs();
+    performance::watchdog::Mark("showing the picture");
     const HRESULT hr = real_->Present(pSourceRect, pDestRect, hDestWindowOverride, pDirtyRegion);
     const double t2 = NowMs();
+    performance::watchdog::Mark("the mod's part after the picture");
 
     if (plugin.IsOverlayAllowed()) {
         const auto& cfg = plugin.GetConfig();
@@ -353,6 +416,7 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::Present(CONST RECT* pSourceRect, CO
             return D3DERR_DEVICELOST;
         }
     }
+    performance::watchdog::Mark("the game's own part");
     return hr;
 }
 
@@ -372,16 +436,26 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::UpdateSurface(IDirect3DSurface9* pS
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::UpdateTexture(IDirect3DBaseTexture9* pSourceTexture, IDirect3DBaseTexture9* pDestinationTexture) { return real_->UpdateTexture(pSourceTexture, pDestinationTexture); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetRenderTargetData(IDirect3DSurface9* pRenderTarget, IDirect3DSurface9* pDestSurface) { return real_->GetRenderTargetData(pRenderTarget, pDestSurface); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetFrontBufferData(UINT iSwapChain, IDirect3DSurface9* pDestSurface) { return real_->GetFrontBufferData(iSwapChain, pDestSurface); }
-HRESULT STDMETHODCALLTYPE WrappedD3D9Device::StretchRect(IDirect3DSurface9* pSourceSurface, CONST RECT* pSourceRect, IDirect3DSurface9* pDestSurface, CONST RECT* pDestRect, D3DTEXTUREFILTERTYPE Filter) { return real_->StretchRect(pSourceSurface, pSourceRect, pDestSurface, pDestRect, Filter); }
+HRESULT STDMETHODCALLTYPE WrappedD3D9Device::StretchRect(IDirect3DSurface9* pSourceSurface, CONST RECT* pSourceRect, IDirect3DSurface9* pDestSurface, CONST RECT* pDestRect, D3DTEXTUREFILTERTYPE Filter) {
+    rendering::backdrop::BeforeCopy(real_, pSourceSurface);
+    return real_->StretchRect(pSourceSurface, pSourceRect, pDestSurface, pDestRect, Filter);
+}
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::ColorFill(IDirect3DSurface9* pSurface, CONST RECT* pRect, D3DCOLOR color) { return real_->ColorFill(pSurface, pRect, color); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::CreateOffscreenPlainSurface(UINT Width, UINT Height, D3DFORMAT Format, D3DPOOL Pool, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle) { return real_->CreateOffscreenPlainSurface(Width, Height, Format, Pool, ppSurface, pSharedHandle); }
-HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetRenderTarget(DWORD RenderTargetIndex, IDirect3DSurface9* pRenderTarget) { return real_->SetRenderTarget(RenderTargetIndex, pRenderTarget); }
+HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetRenderTarget(DWORD RenderTargetIndex, IDirect3DSurface9* pRenderTarget) {
+    if (RenderTargetIndex == 0) rendering::backdrop::BeforeTargetChange(real_, pRenderTarget, false);
+    return real_->SetRenderTarget(RenderTargetIndex, pRenderTarget);
+}
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetRenderTarget(DWORD RenderTargetIndex, IDirect3DSurface9** ppRenderTarget) { return real_->GetRenderTarget(RenderTargetIndex, ppRenderTarget); }
-HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetDepthStencilSurface(IDirect3DSurface9* pNewZStencil) { return real_->SetDepthStencilSurface(pNewZStencil); }
+HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetDepthStencilSurface(IDirect3DSurface9* pNewZStencil) {
+    rendering::backdrop::BeforeTargetChange(real_, pNewZStencil, true);
+    return real_->SetDepthStencilSurface(pNewZStencil);
+}
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetDepthStencilSurface(IDirect3DSurface9** ppZStencilSurface) { return real_->GetDepthStencilSurface(ppZStencilSurface); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::BeginScene() { return real_->BeginScene(); }
 
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::EndScene() {
+    rendering::backdrop::FinishWorld(real_);
     return real_->EndScene();
 }
 
@@ -414,7 +488,7 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::LightEnable(DWORD Index, BOOL Enabl
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetLightEnable(DWORD Index, BOOL* pEnable) { return real_->GetLightEnable(Index, pEnable); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetClipPlane(DWORD Index, CONST float* pPlane) { return real_->SetClipPlane(Index, pPlane); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetClipPlane(DWORD Index, float* pPlane) { return real_->GetClipPlane(Index, pPlane); }
-HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetRenderState(D3DRENDERSTATETYPE State, DWORD Value) { return real_->SetRenderState(State, Value); }
+HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetRenderState(D3DRENDERSTATETYPE State, DWORD Value) { rendering::backdrop::OnRenderState(State, Value); return real_->SetRenderState(State, Value); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetRenderState(D3DRENDERSTATETYPE State, DWORD* pValue) { return real_->GetRenderState(State, pValue); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::CreateStateBlock(D3DSTATEBLOCKTYPE Type, IDirect3DStateBlock9** ppSB) { return real_->CreateStateBlock(Type, ppSB); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::BeginStateBlock() { return real_->BeginStateBlock(); }
@@ -422,7 +496,7 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::EndStateBlock(IDirect3DStateBlock9*
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetClipStatus(CONST D3DCLIPSTATUS9* pClipStatus) { return real_->SetClipStatus(pClipStatus); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetClipStatus(D3DCLIPSTATUS9* pClipStatus) { return real_->GetClipStatus(pClipStatus); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetTexture(DWORD Stage, IDirect3DBaseTexture9** ppTexture) { return real_->GetTexture(Stage, ppTexture); }
-HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetTexture(DWORD Stage, IDirect3DBaseTexture9* pTexture) { return real_->SetTexture(Stage, pTexture); }
+HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetTexture(DWORD Stage, IDirect3DBaseTexture9* pTexture) { pTexture = rendering::hud_icons::For(real_, pTexture); return real_->SetTexture(Stage, pTexture); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetTextureStageState(DWORD Stage, D3DTEXTURESTAGESTATETYPE Type, DWORD* pValue) { return real_->GetTextureStageState(Stage, Type, pValue); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetTextureStageState(DWORD Stage, D3DTEXTURESTAGESTATETYPE Type, DWORD Value) { return real_->SetTextureStageState(Stage, Type, Value); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetSamplerState(DWORD Sampler, D3DSAMPLERSTATETYPE Type, DWORD* pValue) { return real_->GetSamplerState(Sampler, Type, pValue); }
@@ -450,30 +524,51 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetSoftwareVertexProcessing(BOOL bS
 BOOL STDMETHODCALLTYPE WrappedD3D9Device::GetSoftwareVertexProcessing() { return real_->GetSoftwareVertexProcessing(); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetNPatchMode(float nSegments) { return real_->SetNPatchMode(nSegments); }
 float STDMETHODCALLTYPE WrappedD3D9Device::GetNPatchMode() { return real_->GetNPatchMode(); }
-HRESULT STDMETHODCALLTYPE WrappedD3D9Device::DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartVertex, UINT PrimitiveCount) { return real_->DrawPrimitive(PrimitiveType, StartVertex, PrimitiveCount); }
+HRESULT STDMETHODCALLTYPE WrappedD3D9Device::DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartVertex, UINT PrimitiveCount) { rendering::backdrop::BeforeAnyDraw(real_); return real_->DrawPrimitive(PrimitiveType, StartVertex, PrimitiveCount); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE PrimitiveType, INT BaseVertexIndex, UINT MinVertexIndex, UINT NumVertices, UINT startIndex, UINT primCount) {
     if (shooter::view::HideDraw(real_, NumVertices, primCount)) return D3D_OK;   // v54 Blizzard: first person, no body of his own
+    if (gameplay::first_person::Hides(real_, NumVertices, primCount)) {   // the original game through his eyes: his hands in place of his body
+        rendering::suit::BeforeDraw(real_, NumVertices, primCount);
+        gameplay::first_person::Hands(real_, BaseVertexIndex, MinVertexIndex, NumVertices, primCount);
+        rendering::suit::AfterDraw(real_);
+        rendering::partner_santa::AfterDraw(real_, PrimitiveType, BaseVertexIndex, MinVertexIndex, NumVertices, startIndex, primCount);
+        return D3D_OK;
+    }
+    rendering::backdrop::BeforeAnyDraw(real_);   // v85: bases and mist sheets, before the interface
+    if (rendering::backdrop::DrawSky(real_)) return D3D_OK;   // the whole sky in place of the game's ring
+    if (rendering::backdrop::SkipDraw()) return D3D_OK;      // v85: a far floating prop, hidden
+    rendering::backdrop::NoteDraw(PrimitiveType, BaseVertexIndex, MinVertexIndex, NumVertices, startIndex, primCount);   // v94
+    const bool bothSides = rendering::backdrop::BeforeDraw(real_);
     rendering::suit::BeforeDraw(real_, NumVertices, primCount);   // v17.1: your own suit colour
-    rendering::foot_fit::BeforeDraw(real_, NumVertices, primCount);   // v22.1
+    rendering::foot_fit::BeforeDraw(real_, BaseVertexIndex, NumVertices, primCount);   // v22.1
+    rendering::creature_skin::BeforeDraw(real_, NumVertices, primCount);   // v117
     const HRESULT hr = real_->DrawIndexedPrimitive(PrimitiveType, BaseVertexIndex, MinVertexIndex, NumVertices, startIndex, primCount);
+    rendering::creature_skin::AfterDraw(real_);
     rendering::foot_fit::AfterDraw(real_);
     rendering::suit::AfterDraw(real_);
+    if (bothSides) rendering::backdrop::AfterDraw(real_);
     if (SUCCEEDED(hr)) rendering::partner_santa::AfterDraw(real_, PrimitiveType, BaseVertexIndex, MinVertexIndex, NumVertices, startIndex, primCount);   // v14
     return hr;
 }
-HRESULT STDMETHODCALLTYPE WrappedD3D9Device::DrawPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT PrimitiveCount, CONST void* pVertexStreamZeroData, UINT VertexStreamZeroStride) { return real_->DrawPrimitiveUP(PrimitiveType, PrimitiveCount, pVertexStreamZeroData, VertexStreamZeroStride); }
-HRESULT STDMETHODCALLTYPE WrappedD3D9Device::DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT MinVertexIndex, UINT NumVertices, UINT PrimitiveCount, CONST void* pIndexData, D3DFORMAT IndexDataFormat, CONST void* pVertexStreamZeroData, UINT VertexStreamZeroStride) { return real_->DrawIndexedPrimitiveUP(PrimitiveType, MinVertexIndex, NumVertices, PrimitiveCount, pIndexData, IndexDataFormat, pVertexStreamZeroData, VertexStreamZeroStride); }
+HRESULT STDMETHODCALLTYPE WrappedD3D9Device::DrawPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT PrimitiveCount, CONST void* pVertexStreamZeroData, UINT VertexStreamZeroStride) { rendering::backdrop::BeforeAnyDraw(real_); return real_->DrawPrimitiveUP(PrimitiveType, PrimitiveCount, pVertexStreamZeroData, VertexStreamZeroStride); }
+HRESULT STDMETHODCALLTYPE WrappedD3D9Device::DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT MinVertexIndex, UINT NumVertices, UINT PrimitiveCount, CONST void* pIndexData, D3DFORMAT IndexDataFormat, CONST void* pVertexStreamZeroData, UINT VertexStreamZeroStride) { rendering::backdrop::BeforeAnyDraw(real_); return real_->DrawIndexedPrimitiveUP(PrimitiveType, MinVertexIndex, NumVertices, PrimitiveCount, pIndexData, IndexDataFormat, pVertexStreamZeroData, VertexStreamZeroStride); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::ProcessVertices(UINT SrcStartIndex, UINT DestStartIndex, UINT VertexCount, IDirect3DVertexBuffer9* pDestBuffer, IDirect3DVertexDeclaration9* pVertexDecl, DWORD Flags) { return real_->ProcessVertices(SrcStartIndex, DestStartIndex, VertexCount, pDestBuffer, pVertexDecl, Flags); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::CreateVertexDeclaration(CONST D3DVERTEXELEMENT9* pVertexElements, IDirect3DVertexDeclaration9** ppDecl) { return real_->CreateVertexDeclaration(pVertexElements, ppDecl); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetVertexDeclaration(IDirect3DVertexDeclaration9* pDecl) { return real_->SetVertexDeclaration(pDecl); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetVertexDeclaration(IDirect3DVertexDeclaration9** ppDecl) { return real_->GetVertexDeclaration(ppDecl); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetFVF(DWORD FVF) { return real_->SetFVF(FVF); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetFVF(DWORD* pFVF) { return real_->GetFVF(pFVF); }
-HRESULT STDMETHODCALLTYPE WrappedD3D9Device::CreateVertexShader(CONST DWORD* pFunction, IDirect3DVertexShader9** ppShader) { performance::hitches::Created(performance::hitches::Made::Shader); return rendering::shader_ahead::Vertex(real_, pFunction, ppShader); }
-HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetVertexShader(IDirect3DVertexShader9* pShader) { return real_->SetVertexShader(pShader); }
+HRESULT STDMETHODCALLTYPE WrappedD3D9Device::CreateVertexShader(CONST DWORD* pFunction, IDirect3DVertexShader9** ppShader) {
+    performance::hitches::Created(performance::hitches::Made::Shader);
+    const HRESULT hr = rendering::shader_ahead::Vertex(real_, pFunction, ppShader);
+    if (SUCCEEDED(hr) && ppShader) rendering::backdrop::OnVertexShader(pFunction, *ppShader);
+    return hr;
+}
+HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetVertexShader(IDirect3DVertexShader9* pShader) { rendering::backdrop::OnSetVertexShader(pShader); return real_->SetVertexShader(pShader); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetVertexShader(IDirect3DVertexShader9** ppShader) { return real_->GetVertexShader(ppShader); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetVertexShaderConstantF(UINT StartRegister, CONST float* pConstantData, UINT Vector4fCount) {
     rendering::partner_santa::OnSetVertexShaderConstantF(StartRegister, pConstantData, Vector4fCount);   // v14
+    rendering::backdrop::OnVertexConstants(StartRegister, pConstantData, Vector4fCount);                  // v85
     return real_->SetVertexShaderConstantF(StartRegister, pConstantData, Vector4fCount);
 }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetVertexShaderConstantF(UINT StartRegister, float* pConstantData, UINT Vector4fCount) { return real_->GetVertexShaderConstantF(StartRegister, pConstantData, Vector4fCount); }
@@ -487,7 +582,15 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetStreamSourceFreq(UINT StreamNumb
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetStreamSourceFreq(UINT StreamNumber, UINT* pSetting) { return real_->GetStreamSourceFreq(StreamNumber, pSetting); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetIndices(IDirect3DIndexBuffer9* pIndexData) { return real_->SetIndices(pIndexData); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetIndices(IDirect3DIndexBuffer9** ppIndexData) { return real_->GetIndices(ppIndexData); }
-HRESULT STDMETHODCALLTYPE WrappedD3D9Device::CreatePixelShader(CONST DWORD* pFunction, IDirect3DPixelShader9** ppShader) { performance::hitches::Created(performance::hitches::Made::Shader); return rendering::shader_ahead::Pixel(real_, pFunction, ppShader); }
+HRESULT STDMETHODCALLTYPE WrappedD3D9Device::CreatePixelShader(CONST DWORD* pFunction, IDirect3DPixelShader9** ppShader) {
+    performance::hitches::Created(performance::hitches::Made::Shader);
+    std::vector<DWORD> patched;   // v85: the lit pieces' programs get a floor for their baked light
+    if (rendering::backdrop::PatchPixel(pFunction, patched)) {
+        const HRESULT hr = rendering::shader_ahead::Pixel(real_, patched.data(), ppShader);
+        if (SUCCEEDED(hr)) return hr;
+    }
+    return rendering::shader_ahead::Pixel(real_, pFunction, ppShader);
+}
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetPixelShader(IDirect3DPixelShader9* pShader) { return real_->SetPixelShader(pShader); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetPixelShader(IDirect3DPixelShader9** ppShader) { return real_->GetPixelShader(ppShader); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetPixelShaderConstantF(UINT StartRegister, CONST float* pConstantData, UINT Vector4fCount) { return real_->SetPixelShaderConstantF(StartRegister, pConstantData, Vector4fCount); }

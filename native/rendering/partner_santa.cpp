@@ -4,8 +4,10 @@
 #include "core/config.hpp"
 #include "diagnostics/logger.hpp"
 #include "game/game_api.hpp"
+#include "gameplay/heroes.hpp"
 #include "menu/menu_files.hpp"
 #include "overlay/game_skin.hpp"
+#include "rendering/partner_hero.hpp"
 
 #include <windows.h>
 
@@ -104,6 +106,7 @@ std::string g_myPose, g_myPoseNext;
 // ---- the partner ----
 bool g_show = false;
 float g_ppos[3] = {}, g_pyaw = 0.f;
+int g_phero = -1;
 std::vector<sk::Bone34> g_plocal;
 bool g_drew = false, g_drewNext = false;
 
@@ -134,11 +137,14 @@ void LoadThread(float hue) {
         g_tex.state = -1;
         return;
     }
-    const size_t n = sk::RecolourSuit(rgba, w, h, hue);
+    const auto cloth = sk::FindCloth(rgba, w, h);
+    uint8_t rgb[3];
+    if (hue == 120.f) sk::DyeColour(1, rgb); else sk::HueColour(hue, rgb);
+    sk::DyeCloth(rgba, cloth, rgb, rgba);
     g_tex.img = overlay::skin::BuildMips(rgba, w, h);
     g_tex.w = w;
     g_tex.h = h;
-    Log("partner suit ready: %ux%u, %zu pixels turned by %.0f degrees", w, h, n, double(hue));
+    Log("partner suit ready: %ux%u, %zu pixels of cloth, %.0f degrees", w, h, cloth.pixels, double(hue));
     g_tex.state = 2;
 }
 
@@ -235,7 +241,11 @@ void OnSetVertexShaderConstantF(UINT start, const float* data, UINT count) {
 }
 
 void AfterDraw(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT base, UINT minIndex, UINT numVertices, UINT startIndex, UINT primCount) {
-    if (!dev || !IsSanta(numVertices, primCount)) return;
+    // The Definitive edition: mine may be any of the four heroes, and the partner's another one.
+    const int mine = core::kDefinitive ? gameplay::heroes::Playing() : 0;
+    const bool other = core::kDefinitive && g_show && g_phero >= 0 && g_phero != mine;
+    const partner_hero::Part part = core::kDefinitive && dev ? partner_hero::PartOf(mine, numVertices, primCount) : partner_hero::Part::None;
+    if (!dev || (core::kDefinitive ? part == partner_hero::Part::None : !IsSanta(numVertices, primCount))) return;
     Describe(dev, numVertices, primCount);
     if (g_big.frame != g_frame) {
         if (!g_loggedNoBlock && game::InLevel()) { g_loggedNoBlock = true; Log("Santa drawn without a bone upload this frame (skinned on the CPU?): no partner model"); }
@@ -301,45 +311,84 @@ void AfterDraw(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT base, UINT minI
         g_myPoseNext = sk::EncodePose(local);
     }
 
-    if (!g_show || g_plocal.size() < nb) return;
+    if (!g_show || (!other && g_plocal.size() < nb)) return;
+    if (other && (part != partner_hero::Part::Body || !partner_hero::Ready(dev, g_phero) || int(g_plocal.size()) != partner_hero::Bones(g_phero))) return;
+    const UINT pb = other ? UINT(g_plocal.size()) : nb;           // his bones may be more or fewer than mine
+    const UINT count = std::max(g_big.count, (pb + (pb == 47 ? 1u : 0u)) * UINT(per));   // (47: Santa without the tip of his right boot, see below)
+    if (g_big.start + count > 239) return;                       // the shader's lights begin there
     UploadTexture(dev);
-    const int stage = SuitStage(dev);
-    std::vector<float> regs(block, block + size_t(g_big.count) * 4);
+    const int stage = other || (core::kDefinitive && mine != gameplay::heroes::kSanta) ? -1 : SuitStage(dev);
+    std::vector<float> regs(block, block + size_t(count) * 4);
     float worldRegs[16] = {};
     if (worldSpace) {
         const sk::Rigid place = sk::YawMove(origin, 0.f, g_ppos, g_pyaw);
-        for (UINT i = 0; i < nb; ++i) sk::WriteBone(layout, sk::Apply(place, g_plocal[i]), regs.data() + size_t(i) * per * 4);
+        for (UINT i = 0; i < pb; ++i) sk::WriteBone(layout, sk::Apply(place, g_plocal[i]), regs.data() + size_t(i) * per * 4);
     } else {
-        for (UINT i = 0; i < nb; ++i) sk::WriteBone(layout, g_plocal[i], regs.data() + size_t(i) * per * 4);
+        for (UINT i = 0; i < pb; ++i) sk::WriteBone(layout, g_plocal[i], regs.data() + size_t(i) * per * 4);
         sk::Bone34 w{};
         const float* wv = g_vs + size_t(wr.reg) * 4;
         std::memcpy(worldRegs, wv, sizeof worldRegs);
         sk::ReadBone(wr.layout, wv, w);
         sk::WriteBone(wr.layout, sk::Apply(sk::YawMove(g_feet, g_yaw, g_ppos, g_pyaw), w), worldRegs);
     }
+    // The HD Santa's file asks for one bone more than he has (322 points of the right boot's tip), so there the shader reads what lies after
+    // his: one of my bones, or something left there long ago. The toe's own neighbour is in place of it (for my own Santa: ff::ToeTip).
+    {
+        const float* last = regs.data() + size_t(pb - 1) * per * 4;
+        for (UINT i = pb; i < count / UINT(per); ++i) std::memcpy(regs.data() + size_t(i) * per * 4, last, size_t(per) * 16);
+    }
     const UINT worldCount = wr.layout == sk::Layout::R34 ? 3u : 4u;
     IDirect3DBaseTexture9* old = nullptr;
     const bool swap = g_green && stage >= 0 && SUCCEEDED(dev->GetTexture(DWORD(stage), &old));
-    dev->SetVertexShaderConstantF(g_big.start, regs.data(), g_big.count);
+    dev->SetVertexShaderConstantF(g_big.start, regs.data(), count);
     if (!worldSpace) dev->SetVertexShaderConstantF(UINT(wr.reg), worldRegs, worldCount);
     if (swap) dev->SetTexture(DWORD(stage), g_green);
-    dev->DrawIndexedPrimitive(type, base, minIndex, numVertices, startIndex, primCount);
+    bool drew = true;
+    if (other) drew = partner_hero::Draw(dev, g_phero, mine);
+    else dev->DrawIndexedPrimitive(type, base, minIndex, numVertices, startIndex, primCount);
     // Back as the game left it.
     if (swap) {
         dev->SetTexture(DWORD(stage), old);
         if (old) old->Release();
     }
-    dev->SetVertexShaderConstantF(g_big.start, block, g_big.count);
+    dev->SetVertexShaderConstantF(g_big.start, block, count);
     if (!worldSpace) dev->SetVertexShaderConstantF(UINT(wr.reg), g_vs + size_t(wr.reg) * 4, worldCount);
-    g_drewNext = true;
+    g_drewNext |= drew;
 }
 
+const float* Constants() { return g_vs; }
 bool IsSantaDraw(UINT numVertices, UINT primCount) { return IsSanta(numVertices, primCount); }
+bool World(sk::Bone34& out) {
+    if (g_big.frame != g_frame) return false;
+    game::Vec3 f{};
+    if (!g_haveMe) {
+        if (!game::GetPos(f)) return false;
+        g_haveMe = true;
+        g_feet[0] = f.x; g_feet[1] = f.y; g_feet[2] = f.z;
+        if (uint8_t* pl = game::Player()) game::ReadF(pl + game::kPlayerYaw, g_yaw);
+    }
+    // Near the middle of the level (every first level starts there) other matrices lie as near to him as his own: the register found
+    // away from it is remembered, and until then it is the one the game's shader has had in every log, c0.
+    static WorldReg known{ 0, sk::Layout::R34 };
+    WorldReg w = known;
+    if (g_feet[0] * g_feet[0] + g_feet[1] * g_feet[1] + g_feet[2] * g_feet[2] > 9.f) {
+        w = FindWorld(g_big.start, g_big.count);
+        if (w.reg >= 0) known = w;
+    }
+    if (w.reg < 0) return false;
+    sk::ReadBone(w.layout, g_vs + size_t(w.reg) * 4, out);
+    return true;
+}
 bool Bones(BoneBlock& out) {
     if (g_big.frame != g_frame) return false;
     const float* regs = g_vs + size_t(g_big.start) * 4;
     out = { sk::DetectLayout(regs, g_big.count), g_big.start, g_big.count, regs, g_facingKnown, g_facing };
     return sk::RegsPerBone(out.layout) > 0;
+}
+
+void OnDeviceGone() {
+    if (g_green) { g_green->Release(); g_green = nullptr; }
+    partner_hero::OnDeviceGone();
 }
 
 void OnFrameEnd(const core::ModConfig& cfg) {
@@ -358,7 +407,8 @@ void OnFrameEnd(const core::ModConfig& cfg) {
 
 const std::string& MyPose() { return g_myPose; }
 
-void SetPartner(bool show, const float pos[3], float yaw, const std::vector<anim::skin::Bone34>& local) {
+void SetPartner(bool show, const float pos[3], float yaw, const std::vector<anim::skin::Bone34>& local, int hero) {
+    g_phero = hero;
     g_show = show && !local.empty();
     if (!g_show) return;
     std::memcpy(g_ppos, pos, sizeof g_ppos);

@@ -29,6 +29,12 @@ inline float Reach(int swing, bool adventure) {
 }
 inline double HitFrom(int swing) { return swing >= 3 ? 0.08 : 0.10; }
 inline double HitTo(int swing) { return swing >= 3 ? 0.40 : 0.25; }
+// Accept the next tap from first contact, including during hit stop.
+// The cut point and attack speed are unchanged.
+inline bool QueueSwing(int kind, bool wide, bool adventure, double time, float length) {
+    if (kind != 1 && !(kind == 2 && wide)) return false;
+    return adventure ? time >= .085 : time > .35*length;
+}
 inline float StepTo(float distance) { return std::clamp(distance - kAimStop, 0.f, kAimStep); }
 // Time into a swing, without the moment he held still (hit < 0: nothing hit yet).
 inline double SwingTime(double now, double start, double hit) {
@@ -81,7 +87,7 @@ struct Sprint {
     void Step(bool held, bool moving, bool airborne, float dt) {
         if (!held) on = false;
         if (airborne && moving) return;
-        const float want = on && moving ? kSprint : 1.f, by = dt * (kSprint - 1.f) / 0.2f;
+        const float want = on && moving ? kSprint : 1.f, by = dt * (kSprint - 1.f) / (moving ? (want>k?.16f:.145f) : .105f);
         k = k < want ? std::min(want, k + by) : std::max(want, k - by);
     }
 };
@@ -124,9 +130,24 @@ inline bool DropsHeart(uint32_t& seed) {
     return ((seed >> 16) & 3u) == 0;
 }
 
+// On the last heart only, cap the dry streak. Full health and Nightmare
+// never bank credit for the next encounter.
+struct Recovery {
+    int misses = 0;
+    bool Award(bool rolled, int health, bool adventure) {
+        if (!adventure || health != 1 || rolled) {
+            misses = 0;
+            return rolled && health > 0;
+        }
+        if (++misses < 4) return false;
+        misses = 0;
+        return true;
+    }
+};
+
 // Soft aim: the creature a swing turns to (offsets from Santa on the ground plane, his facing a unit vector);
 // near and straight ahead wins. -1 = none.
-struct Target { float dx, dy, dz; };
+struct Target { float dx, dy, dz; bool attacking = false; };
 inline int PickTarget(const std::vector<Target>& list, float fx, float fz) {
     int best = -1;
     float bestScore = 1e30f;
@@ -136,7 +157,7 @@ inline int PickTarget(const std::vector<Target>& list, float fx, float fz) {
         if (d > kAimRange || std::fabs(t.dy) > 1.5f) continue;
         const float c = d > 0.05f ? (t.dx * fx + t.dz * fz) / d : 1.f;
         if (c < kAimCos) continue;
-        const float score = d + (1.f - c) * 3.f;
+        const float score = d + (1.f - c) * 3.f - (t.attacking && d <= 3.5f ? 1.3f : 0.f);
         if (score < bestScore) { bestScore = score; best = int(i); }
     }
     return best;

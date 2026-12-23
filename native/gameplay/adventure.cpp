@@ -10,6 +10,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -41,6 +42,7 @@ double Now() {
 }
 
 adv::Hearts g_hearts;
+adv::Recovery g_recovery;
 int g_episode = -1, g_level = -1;
 double g_protectUntil = 0.0, g_hurtAt = -100.0, g_noteAt = -100.0;
 const char* g_note = "";
@@ -65,7 +67,7 @@ int HitsOf(const uint8_t* elem) {
     void* type = nullptr;
     uint32_t id = 0;
     if (!game::ReadPtr(elem + game::kElemType, type) || !type || !game::ReadU32(static_cast<uint8_t*>(type) + game::kTypeId, id)) return 1;
-    return brain::Hits(id, On(), core::ResolveCreatures(core::PluginMain::Instance().GetConfig(), coop::Active()).tough);
+    return brain::Hits(brain::KindOf(id), On(), core::ResolveCreatures(core::PluginMain::Instance().GetConfig(), coop::Active()).tough);
 }
 
 void Scan() {
@@ -109,14 +111,30 @@ bool Strike(uint8_t* elem, const game::Vec3& at, int damage, bool twice, bool st
     const bool finish = twice && On() && core::Nightmare(core::PluginMain::Instance().GetConfig());   // v38: after a parry
     f.hits += (On() ? damage : damage >= 3 ? 2 : 1) * (twice ? 2 : 1);   // outside Adventure one hit is one hit (a ground pound two)
     if (finish) f.hits += HitsOf(elem) <= 3 ? 3 : damage;   // the small ones at once, x3 on the big ones
-    if (f.hits < HitsOf(elem)) {
-        if (stuns) f.stunUntil = Now() + adv::kStun;
+    const int total=HitsOf(elem);
+    if(On()){
+        // A rising arc for a counter, a low expanding ring for a finisher.
+        const bool down=f.hits>=total;
+        const int count=down?6:twice?4:1;
+        for(int j=0;j<count;++j){
+            const float angle=6.283185f*float(j)/float(count);
+            const float radius=down?.50f:twice?.32f:0.f;
+            game::SpawnPresentSparkle({at.x+radius*std::cos(angle),at.y+.22f+(twice?.17f*j:.08f*(j%2)),at.z+radius*std::sin(angle)},twice?2:down?1:0);
+        }
+    }
+    if (f.hits < total) {
+        if (stuns) {
+            // Reward counters without turning ordinary swings into a permanent stun.
+            const double bonus=On() && twice?.14:On() && damage>=3?.08:0.;
+            f.stunUntil=std::max(f.stunUntil,Now()+adv::kStun+bonus);
+        }
         return false;
     }
     g_foes.erase(elem);
     if (!On()) return true;
     if (!g_seed) g_seed = GetTickCount() | 1u;
-    if (adv::DropsHeart(g_seed) && g_hearts.Heal()) {
+    const bool regular = core::PluginMain::Instance().GetConfig().game_mode == 4;
+    if (g_recovery.Award(adv::DropsHeart(g_seed), g_hearts.now, regular) && g_hearts.Heal()) {
         Note("+1 heart");
         game::PlaySound("Player_Extralife", &at, 0.6f);
         game::SpawnPresentSparkle(at, 2);
@@ -157,6 +175,7 @@ void Frame(bool newLevel, int episode, int level) {
         if (episode != g_episode || level == 1) { g_hearts = adv::Hearts{}; g_taken.clear(); }
         g_episode = episode;
         g_level = level;
+        g_recovery = {};
         g_hearts.Refill();
         g_foes.clear();
         g_pieces.clear();
@@ -169,6 +188,7 @@ void Frame(bool newLevel, int episode, int level) {
     uint8_t* pl = game::Player();
     const bool dead = pl && game::ReadF(pl + game::kPlayerDeath, death) && death >= 0.f;
     if (dead && On()) g_hearts.now = 0;
+    if (dead || g_hearts.now != 1 || !On()) g_recovery = {};
     if (!dead && g_wasDead) { g_hearts.Refill(); g_foes.clear(); g_protectUntil = Now() + adv::kProtect; }
     g_wasDead = dead;
     if (!On()) return;

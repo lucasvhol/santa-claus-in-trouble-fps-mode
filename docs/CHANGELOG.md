@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.1.0-beta.2
+
+- **New menus**, those of Rewrapped with Blizzard's own choices: Continue, the levels with four medals each, a page before a level with Difficulty,
+  Creatures, Extra Creatures and Moves, Settings in nine lists, and a pause menu with Back to Checkpoint. The weapon turns beside its settings and the
+  crosshair shows as you set it.
+- **Creatures fight from their paths**: they shoot back from afar, come at you when you are near, and warn before each attack. A hard hit throws one over
+  an edge, and every kill gives your dash back. Every kind was balanced again by difficulty; the original levels are untouched. *Hunting* is still there.
+- **All eight weapons were made anew** in the game's own style, with their own reloads, sounds and marks, in three styles: Detailed, Simple and Minimal.
+  Santa's hands and legs are in the picture for reloads, slides and parries.
+- **New pictures for every attack**: ice, fire, snow waves, snowballs, quills, ravens, and marks that stay in sight.
+- **Extra levels as an option of the installer**: the Advent Calendar and The Long Way Home, 45 levels, with more creatures where there were few. They take the
+  place of the older sets (Towers, Journeys, Machinations, Homeward and the Remixes).
+- **New music, composed for every level**: *Starlight*, *Nocturne* and *Fireside*. The installer has **Add my music** for your own files.
+- **Scenery**: a snowy valley with villages, mist and hills under every level; walls, houses and trees reach the ground. A day for Santa's levels.
+- **The finder has a new look**: a small compass with the present in it.
+- **Picture fixes**: mountains, trees and pillars no longer pop in and out as you turn; the blue triangle beside campfires is gone.
+- The frame rate always has a limit now (144, or what you choose), and closing the game always gives the screen and the mouse back.
+- Fixed: a level could keep the height below which you die from the level played before it.
+
 ## 1.0.0-beta.6 (v54): Blizzard, a first-person mode
 
 - **Blizzard** (v54 to v57, working name): a mode of its own, in the style of the arena shooters of the 1990s, started with its own button in
@@ -23,6 +42,276 @@
   - Not in it yet: levels of its own (it uses the game's), creatures fighting each other, co-op.
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
+
+### v98 Rosso Rabbit's levels, and the first-person view
+
+- **Rosso Rabbit's levels** in both modes: *Rosso Rabbit* among the levels of *Play Platform* and *Play Blizzard*, five chapters and an
+  Easter Garden. They are made on your PC from your own copy of *Rosso Rabbit in Trouble*: run `scit-rosso.exe` once.
+- **Rosso's creatures fight back**: each behaves like the creature of Santa's game that moves the way it does. They notice, warn, chase,
+  rush, leap and throw by the same rules, on the ground and in Blizzard; the flying and rolling ones keep to their own paths.
+- **View: First person** on *Play Platform* and in *Settings > Camera & Controls*: the platform game with its own rules, seen through the
+  hero's eyes. No weapons; his two hands are in the picture and move with his own running, jumping and falling. His shadow stays, so
+  a landing can be judged. Off in every preset.
+- *My styles* is no longer on *Play Platform* (it stays on *Settings > Game*): the page had no room for five settings and it.
+- **Co-op says what comes next.** The list of online friends is gone: *Invite through Steam* opens Steam's own. Once your friend is there the
+  Co-op page opens by itself, and whoever leads has *Choose a level* on it. The partner's game now follows into the level from inside the
+  mod's menu too, and a friend you invited can join with *Friends can join* off.
+
+### v97 Audit: menus, animations, chapters
+
+- **More to fight in the quiet chapters.** The Machinations had no creatures at all; Journeys 2, 3 and 5 and Homeward 2, 3
+  and 4 had long stretches without any.
+  - *Machinations*: a stone yard with a patrol of two to four before every second corner and before the exit, and
+    ravens across the walkways between. 13 to 25 creatures a level.
+  - *Journeys and Homeward*: more patrols on the wide places, some guards on ledges of their own, more ravens.
+- **Remixes: a present moved to another place always has a way back to the route.** In 1-4 one lay on a roof you could
+  only drop off.
+- **Eleven more of Santa's moves in the style of the swings and the dive** (*Animations: Enhanced* and *Enhanced
+  Plus*): the jump attack and its landing, the ground pound and its landing, the hit that throws him, the wall jump,
+  both side hops, the guard, the ready stance and the belly slide, which was a slide on his seat. The sack has
+  weight, the hat follows, the boots stay planted or trail, and he breathes in the stances. The long jump is the
+  air dash's dive. Looks only: speeds, reach and timing are the same. *Original* and *Enhanced v20* keep the older ones.
+- **Menus**
+  - B on the controller goes back in the game's own windows too: the chapters, their levels, Leaderboards, Help and
+    Credits. Only their *Cancel* did.
+  - In the level window the levels' names no longer touch the buttons above them.
+  - Sliders in the lists show their whole name (*Camera deadzone*, not *Cam zone*).
+  - *World look* is in one place, *Visuals & World*. *A hit costs* shows no value where it does nothing.
+  - *Play Blizzard* names the chapter chosen and says when it is not ready yet.
+  - Help for the settings that had none (*Suit finish*, *Weapon sound*, the sound samples), and plain words for
+    *Bullet holes*, *Walls & items* and *MIDI loudness*. The weapon sounds are now *Crisp* and *Soft*.
+  - The weapon preview shows the whole weapon; it was cut off at the muzzle. The Santa preview is read as soon as the
+    menu opens and shows a panel until it is ready.
+- Developer: `scit_level_tool audit <game> <NNN | .dat ...> [-v]` checks built levels: every present, life and
+  checkpoint can be reached with the originals' jumps and has a way on to the exit, none is in a wall, and how
+  many creatures, hazards and jumps there are. `scit_anim_view ... stunt:<MoveClip>` shows the new moves. The menu
+  tour also visits Play Platform, Play Blizzard, My styles and the chapters of every set.
+
+### v95 Fix: brown rings in place of the trunks under the levels
+
+- **The trunks continued under the levels (v94) could show as flat brown logs.** The game draws a trunk piece in
+  parts: its bark, and the ring disc of a cut end. The copy was taken from the first part drawn at the trunk's place.
+  In some levels (2-2) that is the disc, so flat brown rings stood where the trunk should go on into the mist. The
+  copy is now always taken from the largest part, the bark (69 corners, 80 triangles).
+- **Stumps are trunks that stand on the floor.** The short trunk pieces (`Tree_Short`, `_Small`, `_Big`: stumps
+  under a cut top, in 2-2, 3-1 and the Remix of 3-1) were not counted as trunk pieces. The flat top alone looked like
+  a trunk hanging over the floor, and a plain brown column (3-1) or copies of the trunk (2-2) went on down
+  through the stump. Every original level and every level of the mod's chapters was checked with the level tool:
+  no flat trunk tops are left.
+- A level with trunks no longer draws the plain brown columns under them while it waits for its first trunk draw;
+  they only stand in where a level has no middle piece to copy.
+- **A chapter builder of another version is named, not run again and again.** When `d3d9.dll` was copied in
+  without its `scit-levels.exe`, every start rebuilt the mod's chapters with the old program, and none of them ever
+  became ready (the Remix chapters were built as version 3, the DLL wants 4). The log now says that the two are
+  not from the same version, the chapter list shows *Builder out of date*, and it stops trying.
+- **One Present finder.** In the Combined Settings, *Enemies & Assists > Helpers > Present finder* (Off / Hidden
+  first / Nearest) sets the finder of both modes; Blizzard's *Finder points to* (a second copy of the same choice
+  under *Blizzard keys*) is gone from the lists. The Blizzard-only menu keeps its own row.
+- Developer: a `SCIT_CHECK_VIEWS` line of `0 0 0 yaw pitch dark` looks round from where Santa stands (the start),
+  and the log says where that is.
+
+### v91 (part 2) Settings sorted by what they change
+
+- **One list of categories** in the Combined menu, in place of *Platform Mode* / *FPS Mode* and their sub-lists:
+  *Game*, *Santa*, *Enemies & Assists*, *Camera & Controls*, *Weapons*, *Visuals & World*, *HUD & Display* and
+  *Audio*. Each one (except *Game*) is a single scrolling list. Its sections have headers, and the rows that only
+  matter in Blizzard stand under headers that say so (*Moves in Blizzard*, *Creatures in Blizzard*,
+  *Aim in Blizzard*, *Blizzard keys*, *Blizzard HUD*, *Blizzard sounds*).
+- **LB / RB (Q / E)** go from one list to the next, so you don't have to back out to change category.
+- **Game** has *Co-op* again (it was only under Platform Mode) beside *My styles* and *Original options*.
+- **Settings that could not be reached in the Combined menu** are now there: Blizzard's HUD size, opacity, weapon
+  list time, damage direction and hit markers (under *HUD & Display*).
+  *Startup menu* has moved there as well, from the end of the creatures' pages.
+- **Duplicates left out:** *Things in the level* (it is *Walls & items* under *Visuals & World*), *All of it* (the
+  Effects volume covers it since the volumes were unified), and the preview's second *Finish*.
+- **The Santa preview** stands beside the window, larger, while its rows are on screen. The weapon stays up behind
+  the Weapons and Visuals lists in a paused Blizzard level, and the crosshair shows by its rows under *HUD & Display*.
+- **Pause menu > Controls** in a Blizzard level opens *Camera & Controls* at *Aim in Blizzard*.
+- **Fix:** in the Blizzard-only menu, *Help* opened the aim settings; it opens the game's Help again.
+- The menu tour photographs every list from top to end; the controller self-test follows the new layout.
+
+### v91 (part 1) The new menu's first page: Visuals & World
+
+- **One list instead of two pages.** In the Combined menu, Blizzard's *Visuals* and *Scenery* pages are now one
+  page, *Visuals & World*. It scrolls and has two sections: *The world, in every mode* and *Blizzard effects*.
+- **Switches and choice pills.** On/off rows are switches. Rows with two to four short choices show every choice at
+  once (*Off · Soft · Bright*): click one to set it, or use left / right as before. Longer lists keep the arrows.
+- **Scrolling.** Up / down (keys, d-pad or stick) go on past the last row shown, and OK comes after the list's end.
+  The mouse wheel scrolls two rows a notch (over a slider it still moves the slider), and the scroll bar on the
+  right can be dragged or clicked.
+- The game's pointer is a Windows cursor, drawn above everything, so the new controls never hide it.
+- Developer: `SCIT_MENU_CHECK=1` opens the page from the main menu and goes through it with the pad, mouse clicks and
+  the wheel (`scit-shots\menu-*.png`, "menu check" lines in the log).
+
+### v94 Giant trees on the tall trunks, dark bases
+
+- **The giant trunks are trees now.** A trunk whose top the route never reaches (as in the tall levels of chapter 2)
+  wears the game's own big fir as a crown, 3.5 times the trunk's size and turned at random. This is first person
+  only (Blizzard), where you look up at them; the platform camera looks down from above.
+- **The trunks go on down at full width.** Under a floating trunk the game's own trunk piece is drawn again, piece
+  by piece, into the mist or the valley's snow. Before, a thin brown pole carried them down. The copies come and go
+  with the game's own pieces, so a trunk out of view costs nothing.
+- **Dark bases.** The stone and snow under floating trees, houses and props are night-dark. The rock islands are
+  deeper and rougher, with a dusk-snow top. Pillars under trees widen as they go down, so they no longer look
+  like flower pots.
+- Developer: `SCIT_BACKDROP_DRAWS=1` writes every lit draw of one picture to the log, 10 s into a level.
+  `scit_level_tool backdrop` counts the trunk copies and crowns, and with `-v` lists every trunk.
+
+### v93 The older chapters, up to the Machinations standard
+
+- **Every plan chapter** (Towers, Journeys, Homeward, Machinations, Long Night) now keeps the habits the Machinations
+  chapters were built with. Each level rebuilds once.
+  - A checkpoint at least every 70 m of the way, and at least four on a level of more than 200 m. None stands on a trap,
+    a fan or a turning trunk, under a machine or next to a creature. Machinations also has one inside its longest legs.
+  - A sign at every turn of the way.
+  - No creature walks where a jump lands, and no spike stands there or next to a checkpoint. The pale ice spikes on
+    wide snow floors are dark spikes now (one in front of the 12-1 exit is gone).
+  - Walkways with a mill, a pusher or a hammer are bare, with no scenery in the way of the blades.
+- **Towers (11-15)**: seven of the snowball throwers on pillars that knocked Santa off mid-jump are gone. Four of the
+  ring stairs (11-1, 11-4 and both in 14-4) leave a tile of air between the steps and the wall. *Nothing Below*
+  (15-3) has fewer fences on its small pads (14 instead of 23) and more lanterns (13 instead of 4). Rows of presents mark the
+  main ascents.
+- **Journeys (21-25)**: lanterns in the forest, the caves and on the ridges. In *Lantern Town*, the floating slabs
+  stand on houses now, so they read as rooftops. In the caves and the clockwork, every fight on a one-tile way has a
+  tile of room beside it to dodge, and the chapters stay narrow (83-91% narrow floor).
+- **Homeward (31-35)**: the slab runs of *The Last Chimney*, *Echoes of the Road* and *Lantern Valley* stand on
+  houses. Rows of presents mark the second acts.
+  - The twelve copies of one stone climb in the second acts have become set pieces: five lifts up the side of the
+    block and seven runs of fan steps.
+  - Every second act has a side path (a step up to a ledge with presents and a lantern) and a secret that only a dash
+    reaches (a gold present).
+- **Long Night**: in the rooms where the way turns, the checkpoint stands in the doorway the way leaves by. Before, 9 of
+  them could be walked past at 20 m.
+- **Remix (1-5)**: when every other checkpoint is taken out, the two at the ends of a spliced-in stretch stay
+  (Remix version 4, so the chapters rebuild once).
+- **Ghost runs** of a plan chapter go with its layout: after a change, the next finished run becomes the ghost.
+  Best times and ranks stay.
+- Developer: the plan check (`scit_level_tool plan`, the native tests) reports each of the habits above with the line
+  that fixes it. It also covers `open` plans, and it judges "can be passed by" on the way without scenery. New plan words:
+  - `clear x z ...` keeps scenery off those tiles;
+  - `fences f` sets how often a fence stands;
+  - `roof ... bare` makes a house without its snow cap, to stand under a slab;
+  - `ring ... gap` adds a tile of air from the wall.
+
+  Signs no longer push presents aside, and `plan` reads a plan `.inc` directly. `make_night_plan.py` places the
+  doorway checkpoints. `SCIT_HARD_WHY` also counts the checkpoints kept at spliced stretches.
+
+### v92 Machinations Carols
+
+- **The Machinations chapters (51-55) have music of their own** in all three curated soundtracks (Starlight, Nocturne
+  and Fireside): 20 public-domain tunes the other chapters do not use, one per stage, and a finale after the last one.
+  - The tunes: *Il est né*, *Leise rieselt der Schnee*, *Christmas Is Coming*, *The Wexford Carol*, *Patapan*,
+    *In dulci jubilo*, *Unto Us Is Born a Son*, *Coventry Carol*, Tchaikovsky's *March of the Wooden Soldiers*,
+    *Kling, Glöckchen*, *Gloucestershire Wassail*, *Bring a Torch, Jeanette, Isabella*, *Ding Dong Merrily on High*,
+    *Quem pastores*, *The Holly and the Ivy*, *Süßer die Glocken nie klingen*, *Kommet, ihr Hirten*,
+    *Resonet in laudibus*, *Es ist ein Ros entsprungen* and Adam's *O Holy Night* for the last stage, *Midnight*.
+  - Each melody was taken down from a published score and checked note by note against it before it was arranged.
+  - Every chapter has its colour: the factory floor, the clock room (a new **clockwork** style: harpsichord eighths, a
+    marimba answering the tune, plucked bass and woodblock ticks), the candy works, the bell tower and the run to
+    midnight. As before, no two stages in a row share a key or a set of instruments.
+  - **Wind-Up Soldiers**, the finale: the toy soldiers' march on a music box that slowly runs down.
+- The music menu says *Machinations 2-3* while one plays, and the track list of each soundtrack has the new pieces.
+- The installer carries the 63 new files (191 carols in all). The 128 older files are unchanged.
+- Developer: `make_carols.py`, `make_laments.py` and `make_fireside.py` write the new pieces too; `audit_music.py`
+  checks the three new lists and that every listed file exists.
+
+### v90 One World look for every mode
+
+- **World look** (Off / Blizzard only / All modes) puts the whole sky, the mist, the valley, the bases, the solid
+  undersides and the dark-corner light into the platform game, co-op and Long Night as well as Blizzard. The row is on
+  *Display* and on *FPS Mode > Scenery*. Changes show at once on a paused level. The menu's background level is never
+  touched.
+- The play styles set it: *Original*, *Original + look* and *Original + 3D* keep the platform game as it always was
+  (Blizzard only). *Recommended*, *Adventure*, *Time Attack* and *Nightmare* have it in every mode. Changing it makes
+  your own mix, kept in *My settings*.
+- Long Night keeps the game's own snow layers (its high camera would lift the snow above Santa). The sky is still whole.
+- The World look and the controls (mouse and stick speed, dead zones, Invert X / Y, rumble, keep the cursor in the
+  window) are now kept in `scit-shared.toml` and are the same in every menu and mode. Older files are read once: their
+  Blizzard scenery settings carry over, and World look follows the play style they had.
+- **Fixed:** Invert X did nothing in Blizzard under the Combined menu, and mouse and stick changes made there reached
+  Blizzard only after leaving the level.
+- The restart key works in Blizzard and Long Night too.
+- Settings files: `[World]` with `world_enabled`, `world_sky`, `world_mist`, `world_mist_tone`, `world_mist_surface`,
+  `world_valley`, `world_bases`, `world_far_props`, `world_solid` and `world_dark_corners` (schema_version 4).
+
+### v89 Scenery for tall levels
+
+- **Tall levels** are recognised by themselves: a route that climbs more than 15 m, or a level where a quarter of the
+  floating props hang 12 m or more over its lowest floor. Towers, Homeward and Machinations are tall. Journeys and the
+  original chapters are not.
+- **No more sunken patches in the valley.** The snow only falls away next to pieces near the bottom of the level. A
+  platform 20 m up no longer digs a hole in the ground below it (Towers 5-3: 142 sunken points down to 39).
+- **Floating rock islands.** On a tall level a house, tree or mushroom that hangs more than 12 m over the ground stands
+  on a short snowy rock that narrows to a point (4 to 7 m), instead of a column 20 or 40 m tall. Props low on the level
+  keep their column down into the mist.
+- **House foundations have a top**, so they are stone blocks and never empty boxes.
+- **Cut trunks** (Tree_Top, Tree, Tree_End stacks that the route stands on) continue down into the mist as a trunk.
+  Seen from below they are no longer hollow.
+- **A base is drawn only with its prop.** When the game leaves a prop out (by distance or view), its base is left out
+  too. This works for props whose draw the mod has found once in the level. The others keep their base as before. The
+  log says how many were found ("props whose draw was found").
+- **Dark corners** no longer stay on the menu's background level after you leave Blizzard.
+- For developers: `scit_level_tool backdrop <game> <NNN or .dat> [-v]` prints what the scenery makes of a level.
+  `SCIT_BACKDROP_LOG=1` writes a line for every prop after ten seconds of a level.
+
+### v88 Machinations and the Blizzard valley
+
+- **Machinations** adds 20 hard stages across Chimney Row, Clock Faces, Candy Works, Bell Towers and Final Drive.
+  Choose it under *Play Platform > Levels* or *Play Blizzard*. Each stage has 100 presents and checkpoints at the turns.
+  There are no placed creatures (v97 added some). The challenge comes from timing the pushers, jumping between gears and swinging decks,
+  balancing on striped rollers and crossing the spinning blades. Later stages chain several machines in one crossing.
+- Look for a small round patch of snow on a house or tower. It marks a stable landing on the slippery roof.
+  Background buildings keep their usual behaviour.
+- **Blizzard scenery** now draws the valley and foundations before the game finishes the 3D scene.
+  The snow sits lower against tall walls and darkens near trees and houses. On slopes, supports reach the lowest point
+  under their footprint. The ground stays at least 2.5 m below the lowest route floor.
+- **Mist tone** on *Scenery* offers Original (default) and Darker. Both work with Soft and Bright and keep their depth.
+  *Dark corners* has moved to *Visuals*.
+- The builder uses chapter folders 51 to 55. Loading a ready chapter creates the level and texture folders if missing.
+- For developer screenshots, `SCIT_CHECK=-1 1` selects the original Blizzard 1-1 and `SCIT_CHECK=51 1` selects First Shift.
+  Optional `SCIT_CHECK_VIEWS` takes groups of `x y z yaw pitch dark` separated by spaces. The last field is 0 or 1.
+  The check places Santa, waits for physics to settle, logs his position and saves a screenshot for each group.
+
+### v87 Blizzard: a snowy valley floor, a mist that thickens slowly
+
+The v85 mist read as one flat, dark floor, with houses sunk into it on dark blocks.
+
+- **Valley floor** (new row on Blizzard > Scenery, on by default, needs Mist below): a snowy ground under the background houses and trees, at the height they stand, rolling softly between them, lit from above in the mist's light, with a fine grain. It keeps 2.5 m under the route's lowest floor, falls away into the mist within a few metres of the level's own pieces (so nothing looks walkable that is not), and sinks into the mist where no props stand. Built once a level on the worker (at most 5 ms over all 104 levels).
+- Props whose feet reach the ground stand in it with no base. Higher ones (most of Homeward's, which hang near the route's height) keep their foundation, which now ends in the snow.
+- **The mist thickens slowly:** 18 m from clear to thick (Bright: 14 m) instead of 9 (7). Its top stays just under the route.
+
+### v86 Blizzard: no eyes overhead, dash and slide on the Keys page
+
+- **Santa's eyes no longer float overhead.** In first person his model is left out, but only the draws with his suit's picture were known. His eyes (202 corners) have a picture of their own, so they stayed: two blue shapes over the camera (v84's whole sky made them plain to see). Their main pass is now told from the shadow pass by its texture coordinates, and left out too.
+- **Dodge dash and Slide keys are on Blizzard > Keys**, with the other moving keys: Forward, Back, Left, Right, Jump, Dodge dash, Slide, Fire. More keys holds Scope / stab, Reload, Parry, Look it over, Last weapon, Next, Weapon before and Present finder. The finder's choice and "All keys" are on a new page, **Key settings**. The two rows left FPS moves.
+
+### v85 Blizzard: mist under the route, bases under floating props, lighter dark corners
+
+The v84 floors were fixed; houses and trees still hung in the air above the mist, some with black lower walls. The game's levels place many of them with nothing under their feet (only its fixed camera never saw it).
+
+- **Mist under the route.** Each level is read from its own file (`levels/NNN.dat`, loose or in the pak, checked against the running level's checkpoints and exit). The mist's top lies 1.5 m (Bright: 0.8 m) under the lowest floor of the route (spawn, checkpoints, exit, presents), 9 m (7 m) thick. If Santa stands lower than that, the mist goes down with him. A level that cannot be matched falls back to its running checkpoints.
+- **Mist surface** (new row): five soft, slowly drifting sheets at the top of the mist, faded at the edges and near the eye height.
+- **Floating props** (new row): houses, fir and dead trees, and mushrooms with nothing under the middle of their feet stand on a stone foundation (houses), a snowy rock pillar (trees) or a long stem (mushrooms) reaching down into the mist. The game's camera and fog are used, so they sink into the mist like the level's own pieces. They are drawn into the level's picture before the interface.
+- **Far props** (new row, Keep / Hide; default Keep): floating props more than 45 m from every place on the route can be left out.
+- **Dark corners** (new row, As made / Some light / More light; default Some light): the ten lit pixel programs of the level get one instruction after their lightmap read (`max rN.y, rN.y, c223.x`). At 0 nothing changes; Some light is 0.18, More light 0.32.
+- Houses and trees drawn with the bone-blended lit program (vertex programs 21 and 36) now count as level pieces too, so they are also drawn from both sides.
+- The rows of v84 and v85 are on a new page, **Blizzard > Scenery** (Visuals had more than eight rows).
+- New settings: `blizzard_light`, `blizzard_bases`, `blizzard_mist_layers`, `blizzard_strays`.
+
+### v84 Blizzard: a whole sky, mist below the level, snow at any height, solid undersides
+
+The game was made for a camera that looks down at Santa from one side; a view that can look anywhere showed what that
+camera never saw. Three settings on *Blizzard > Visuals*, all on by default, nothing outside Blizzard changes:
+
+- **Whole sky**: the game's sky is a ring 11 degrees up and down with a flat lid and no floor. A ball round the eye is
+  drawn in its place, with the game's own sky picture, colours and sun glow: the horizon as before, stars overhead.
+  With it the snow falls in the layer above the camera, its own and the one below (the game: its own and the two below,
+  so how much snow was overhead changed with Santa's height).
+- **Mist below** (Off / Soft / Bright): the game's fog is black, so everything sank into a void. The fog takes a dark
+  tone of the level's sky, starts 5 m (Bright: 7 m) higher, and the sky shows the same tone below the mountains.
+  A level whose fog already has a colour keeps it.
+- **Solid undersides**: the level's lit pieces (platforms, houses, mushrooms) are drawn from both sides.
+- Log tag `backdrop`. Code: `native/rendering/backdrop.*`; the game's side is in ENGINE_NOTES ("Environment at run time").
 
 ### v83 Blizzard: effects inside the level, a parry for every attack, dodge dash, slide and ledge help
 

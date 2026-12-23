@@ -35,13 +35,15 @@ bool OnJumpPress();
 struct AnimRequest { int clip = -1; uint32_t serial = 0; float phase = 0.f; float length = 0.3f; int stock_state = -1;
                      int ledge = -1;            // v19.1: a santa_anim::LedgeClip (clip is the older one, should it be missing)
                      float ledge_phase = 0.f;
-                     bool side = false; float ground = 0.f, angle = 0.f; };   // v18.1: the sidestep, `ground` m/s at `angle` from the facing (+ right)
+                     bool side = false; float ground = 0.f, angle = 0.f;
+                     bool fine = false; };      // v97: the newer clip of this move, if it has one; side: v18.1: the sidestep, `ground` m/s at `angle` from the facing (+ right)
 AnimRequest GetAnimRequest();
 // v19: how Santa really moves now (the mod's own moves included), for the Enhanced animations.
-struct Motion { float ground = 0.f, vy = 0.f; bool grounded = true, jump_pressed = false, live = false; float sprint = 1.f; };   // sprint: x the run speed
+struct Motion { float ground = 0.f, vy = 0.f; bool grounded = true, jump_pressed = false, live = false; float sprint = 1.f; bool riding = false; };   // sprint: x the run speed
 Motion GetMotion();
 bool HazardHit(float fromX, float fromY, float fromZ);      // v73: hit by a creature's attack on the ground: a heart, or a throw back. False: nothing happened
 struct SwingView { bool open = false; float reach = 0.f; };
+bool ParryReady(); // A new press can parry, or an eligible swing is already underway.
 SwingView Swing();                           // v74: the sack swing's hit window is open now, and how far it reaches
 void HazardReward(float x, float y, float z);   // v74: he stopped a creature's attack there: a second without harm, the air dash back
 void BallFrom(uint8_t* ball, uint8_t* thrower);   // v26: who threw this snowball
@@ -62,8 +64,10 @@ struct FinderView {
     bool hidden = false;      // the target sits off the present trails
     int left = 0;             // presents left in the level
     int variant = 0;          // the target present's kind (0 common .. 2 rare)
+    int  garden = 0;          // what lies about here: 1 carrots, turnips and cabbages, 2 Easter eggs
 };
 FinderView Finder();
+bool NearThing(const float from[3], float reach, float at[3]);   // the nearest present or creature a hero would look at
 void FinderAsk(bool hiddenFirst);   // v80 Blizzard: its own key asks; shown as long as the platform mod's
 
 // v17.1 Adventure: the presents off the trails (its heart pieces); with fewer than four, the rare kind too.

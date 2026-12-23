@@ -48,12 +48,15 @@ inline const Stats& Of(Role r) { return kStats[std::clamp(int(r), 0, int(Role::C
 // then, and by the mode's difficulty.
 // v76: the later chapters on Hard took whole clips for one creature (a brute of chapter 3: 936, of chapter 5: 1152).
 // A chapter adds 7 % now, not 15; the difficulty 80 / 100 / 110 / 120 % (Nightmare had Hard's); the brute starts lower.
-constexpr int kBlizzardHealth[int(Role::Count)] = { 180, 130, 100, 520, 140, 40 };   // a raven: one shot of anything
+constexpr int kBlizzardHealth[int(Role::Count)] = { 180, 130, 130, 520, 140, 40 };   // a raven: one shot of anything (v119: the leapers had 100, and were down before their first leap)
 inline int HealthAt(Role r, int chapter, int level, bool trial=false) {
     if (trial && r==Role::Flyer && level==1) return 40;
     static constexpr int kLevel[4] = { 80, 100, 110, 120 };
     const int c = std::clamp(chapter, 1, 5);
-    return kBlizzardHealth[std::clamp(int(r), 0, int(Role::Count) - 1)] * (100 + 7 * (c - 1)) / 100 * kLevel[std::clamp(level, 0, 3)] / 100;
+    // Let slow, exposed targets scale less than flankers. Keep early breakpoints.
+    constexpr int growth[]={5,4,6,4,5,7};
+    const int i=std::clamp(int(r),0,int(Role::Count)-1);
+    return kBlizzardHealth[i]*(100+growth[i]*(c-1))/100*kLevel[std::clamp(level,0,3)]/100;
 }
 // How long a weapon takes for that much if every shot hits whole: the first shot at once, then its pace.
 inline float TimeToKill(math::Gun g, int health) {
@@ -62,7 +65,16 @@ inline float TimeToKill(math::Gun g, int health) {
     return float((health + a_shot - 1) / a_shot - 1) * d.interval;
 }
 // The mode's own difficulty (0 easy, 1 normal, 2 hard): what a hit of theirs costs.
-inline int TouchAt(int damage, int level) { return level <= 0 ? std::max(1, damage * 3 / 5) : level == 1 ? damage : level == 2 ? damage * 3 / 2 : damage * 2; }   // v69: Nightmare twice
+// v114: and what a kill gives him back: more from close by, little from far off (but never less when he is nearly gone).
+inline int RecoveryFor(Role role,int level,int hp,float dist=10.f) {
+    if(level>=3)return dist<7.f?6:0;   // v115: Nightmare gives only to who goes near
+    const bool low=hp<=25 && level<=1;
+    const int base=(level<=0?7:level==1?5:4)+(dist<7.f?4:dist>15.f && !low?-3:0);
+    return base+(role==Role::Brute?4:0)+(hp<=25 && level<=1?3:0);
+}
+// v116: but never more than this at once. A bear's charge took 98 of his 100 on Nightmare: one mistake, and it was over.
+constexpr int kMostAtOnce[4] = { 40, 50, 60, 72 };
+inline int TouchAt(int damage, int level) { return std::min(kMostAtOnce[std::clamp(level, 0, 3)], level <= 0 ? std::max(1, damage * 3 / 5) : level == 1 ? damage : level == 2 ? damage * 3 / 2 : damage * 2); }   // v69: Nightmare twice
 
 // v58: how they hunt in this mode, on top of the creature brain's hunt (made for Nightmare). They see as far as a
 // shooter's fights are fought, hear a shot from nearly as far, leave their paths for good, run nearly as fast as he does,
@@ -70,7 +82,7 @@ inline int TouchAt(int damage, int level) { return level <= 0 ? std::max(1, dama
 inline void Rules(gameplay::brain::Rules& r, float santaRun, int level) {
     const int l = std::clamp(level, 0, 2);
     static constexpr float kRun[3] = { 0.85f, 1.0f, 1.15f }, kSight[3] = { 20.f, 26.f, 32.f }, kNear[3] = { 12.f, 9.f, 7.f };
-    static constexpr float kFrom[3] = { 22.f, 28.f, 34.f }, kRest[3] = { 3.4f, 2.6f, 2.0f }, kBall[3] = { 13.f, 16.f, 19.f };
+    static constexpr float kFrom[3] = { 22.f, 28.f, 34.f }, kRest[3] = { 3.65f, 2.8f, 2.1f }, kBall[3] = { 12.f, 15.f, 19.f };
     gameplay::brain::Hunt(r, santaRun * kRun[l]);
     r.sight = kSight[l];
     r.noticeUp = 15.f;
@@ -103,7 +115,7 @@ inline void Squad(gameplay::brain::Rules& r, int level) {
 struct WarningGap {
     double next=0;
     bool Busy(double now) const { return now<next; }
-    void Start(double now) { next=now+.24; }
+    void Start(double now, double gap=.24) { next=now+gap; }
 };
 inline void RoleRules(Role role, gameplay::brain::Rules& r) {
     switch (role) {
@@ -135,6 +147,16 @@ inline void RoleRules(Role role, gameplay::brain::Rules& r) {
     default: break;
     }
 }
+// Keep ranged attacks across gaps. On open ground let snowmen shoot
+// from the back line and leave space for melee enemies to close.
+inline void Approach(Role role, gameplay::brain::Rules& r, bool stuck) {
+    r.toss = true;
+    r.tossNear = role == Role::Thrower ? 6.f : role == Role::Rusher ? 17.f : 0.f;
+    if (stuck) r.tossNear = 6.f;
+    if (role == Role::Brute) { r.chargeWarn = .84f; r.rushTurn *= .65f; r.extraRecovery += .3f; }
+    if (role == Role::Leaper || role == Role::Roller) r.chainLimit = 1;
+}
+
 // v63: a hedgehog rolled up is all spines: a shot does this much of its damage (at least 1) until it has uncurled.
 inline int Rolled(int damage) { return std::max(1, damage * 3 / 10); }
 // v78: what a hit really takes, by what made it and what it met. Every weapon has creatures it is the answer to:
@@ -161,6 +183,9 @@ inline int Dealt(int damage, const HitBy& by, const HitOn& on, bool* weak = null
     case Role::Roller:
         if (on.rolled) { if (by.blast || by.stab) w = true; else if (!icicle) d *= 0.3f; }
         else if (on.opening) { d *= 1.5f; w = true; }
+        break;
+    case Role::Leaper:                                       // v119: a penguin that has slid past him lies on its belly
+        if (on.opening) { d *= 1.5f; w = true; }
         break;
     case Role::Brute:
         if (icicle) { d *= 1.25f; w = true; }
@@ -194,6 +219,35 @@ inline math::V3 DiveAt(math::V3 from, math::V3 to, float u) {
     const float side = std::sin(u * 6.2831853f) * kDiveSide;               // out to one side going down, the other coming up
     return { from.x + d.x * k - d.z / l * side, from.y + d.y * k, from.z + d.z * k + d.x / l * side };
 }
+// Smooth raven facing helpers (engine convention: 180 - atan2(dx, dz) degrees, wrapped to [0, 360)).
+inline float RavenYaw(math::V3 dir) {
+    const float y = 180.f - std::atan2(dir.x, dir.z) / math::kDeg;
+    return y < 0.f ? y + 360.f : y >= 360.f ? y - 360.f : y;
+}
+inline float TurnYaw(float current, float target, float maxStep) {
+    const float diff = std::remainder(target - current, 360.f);
+    float y = current + std::clamp(diff, -maxStep, maxStep);
+    return y < 0.f ? y + 360.f : y >= 360.f ? y - 360.f : y;
+}
+// Forward swoop-through flight path: dives smoothly into `to` at u=0.5, continues FORWARD past `to`
+// during pull-up, then banks gently back up to `from` so the bird never whips sideways or flies backward.
+inline math::V3 SwoopAt(math::V3 from, math::V3 to, float u, float side = 1.f) {
+    u = std::clamp(u, 0.f, 1.f);
+    const math::V3 d = math::Sub(to, from);
+    const float hDist = std::max(0.5f, std::hypot(d.x, d.z));
+    const float fx = d.x / hDist, fz = d.z / hDist;
+    const float rx = -fz * (side >= 0.f ? 1.f : -1.f), rz = fx * (side >= 0.f ? 1.f : -1.f);
+    const float pi = 3.14159265f;
+    const float s = std::sin(u * pi);
+    const float down = s * s;                                               // 0 -> 1 at u=0.5 -> 0
+    const float overshoot = u > 0.5f ? std::sin((u - 0.5f) * 2.f * pi) * std::min(5.f, hDist * 0.42f) : 0.f;
+    const float bank = u <= 0.5f ? std::sin(u * 2.f * pi) * 0.85f
+                                 : std::sin((u - 0.5f) * 2.f * pi) * std::min(3.8f, 1.6f + hDist * 0.18f);
+    return { from.x + d.x * down + fx * overshoot + rx * bank,
+             from.y + d.y * down,
+             from.z + d.z * down + fz * overshoot + rz * bank };
+}
+constexpr float kRavenWarn = 0.62f;
 // A creature shot comes back after this long (s), once he is this far (m) from its place; 0: it stays down.
 inline float BackAfter(int level) { return level <= 0 ? 0.f : level == 1 ? 50.f : level == 2 ? 30.f : 12.f; }   // v69 Nightmare: soon, once, as a frost shade
 constexpr float kBackFrom = 18.f;
@@ -208,10 +262,20 @@ inline int ExtraInAll(int extra, int chapter, int level) { return extra <= 0 ? 0
 inline int ExtraByNow(int extra, int chapter, int level, float progress) {
     return extra <= 0 ? 0 : std::min(ExtraInAll(extra, chapter, level), 1 + int(std::clamp(progress, 0.f, 1.f) * float(ExtraInAll(extra, chapter, level))));
 }
-inline float ExtraGap(int extra, int level) {
+inline float ExtraGap(int extra, int level, int nearby = 2) {
     static constexpr float kBy[4] = { 1.25f, 1.f, 0.85f, 0.7f };
-    return (extra >= 2 ? 14.f : 24.f) * kBy[std::clamp(level, 0, 3)];
+    const float spacing = nearby == 0 ? .55f : nearby == 1 ? .75f : 1.f;
+    return (extra >= 2 ? 14.f : 24.f) * kBy[std::clamp(level, 0, 3)] * spacing;
 }
+// During a lull bring one visible patrol into the encounter. No spawns
+// or changes to the level's kill count when extras are disabled.
+struct PatrolPace {
+    float quiet = 0.f;
+    bool Ready(float dt, bool busy, int level) {
+        quiet = busy ? 0.f : quiet + dt;
+        return quiet >= (level <= 0 ? 7.f : level == 1 ? 4.5f : 3.f);
+    }
+};
 inline int ExtraPick(int n, float progress, float roll) {   // roll 0 .. 1: a little chance around the place progress points at
     if (n <= 1) return 0;
     const float at = std::clamp(progress, 0.f, 1.f) * float(n - 1) + (std::clamp(roll, 0.f, 1.f) - 0.5f) * 1.5f;
