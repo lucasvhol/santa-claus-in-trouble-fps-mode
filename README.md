@@ -22,6 +22,7 @@ This is an early beta.
   **Extra Creatures** and **Moves** (as the original game, or with a dash, a slide and hops). You also see the weapon you start with.
 - **Levels**: the original 20, just as they are. With the extra levels: the Advent Calendar (24 doors, and one more) and The Long Way Home (20), with more
   creatures than in the platform mod where there were few. Rosso Rabbit's, if you own that game: run `scit-rosso.exe` once.
+- **Checkpoint Travel**: on a checkpoint you have reached, or at the start of the level, press **T** (controller: **Y**) and go to any other, for what you missed.
 - **Settings** holds the rest, with the weapon and the crosshair shown as you set them: weapon style (Detailed, Simple, Minimal) and view, effects, sound,
   keys, screen and soundtrack. They are kept in `scit-blizzard.toml`, the log is `scit-blizzard.log`.
 
