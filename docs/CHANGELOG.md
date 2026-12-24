@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.1.0-beta.3
+
+- **Blizzard for two** (main menu: Co-op; beta; both need this version). The levels, presents, checkpoints, lives and creatures are shared; each of you has your
+  own health, weapons and score, and you cannot hurt each other.
+  - **Frozen, not dead** (*Team*): out of health, or after a fall, you are frozen in ice and no life is lost. Your friend stands beside you and thaws you. Both
+    frozen: back to the checkpoint, and it costs a life. In *Free* it costs a life, as alone.
+  - **The creatures divide themselves**: each one fights whoever is nearer, and leaves somebody in ice alone. Both of you see it, its shots and what it loses.
+  - **The leader chooses** the level, the difficulty and four rules: how long thawing takes, whether you leave the level together, tougher creatures (they
+    can take half as much again, for two take them down twice as fast), and whether a weapon one of you finds is for both.
+  - You see your friend with the weapon they hold, its shots, their health above yours, and at the end what each of you did.
+- **The count at the end of a level is there again**, below *Level Completed*: creatures, hits, time and best time. It had been hidden by the window.
+- **More in Settings**, as in the other two mods: a **Quick Restart Key**, the controller's **Vibration**, a **Level Timer** (the time that counts) and **Presents
+  Left**, day or night for Rosso's levels, and a list of what every controller button does. Every option has its line of explanation now.
+- **A creature that is after your friend** hurts you by its attack only, not by running past you. That is how it always was with those that are after you.
+- **Time of Day** changes at once, also in the middle of a level.
+- **Restart works again** (pause menu). It had done nothing for a long time: the game undid the start of the level at once. It sets everything
+  back, also when you had not found a present yet.
+- **Fairer snowballs, quills and ice**, mostly on Hard and Nightmare. They cost less, more so when many come at once, and two throws never arrive together.
+  Each is heard half a second before it is there: a high sound for one you can parry, a low one for one you must dodge. An arrow shows those that will hit.
+- **Brushing against a creature** that is not attacking costs a third less.
+- **No more flicker** where snowy walls and castle pieces of the scenery lay in the same place, and where scenery stood behind smoke or glow.
+
 ## 0.1.0-beta.2
 
 - **New menus**, those of Rewrapped with Blizzard's own choices: Continue, the levels with four medals each, a page before a level with Difficulty,

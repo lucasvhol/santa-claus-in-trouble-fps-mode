@@ -25,6 +25,16 @@ This is an early beta.
 - **Settings** holds the rest, with the weapon and the crosshair shown as you set them: weapon style (Detailed, Simple, Minimal) and view, effects, sound,
   keys, screen and soundtrack. They are kept in `scit-blizzard.toml`, the log is `scit-blizzard.log`.
 
+## Co-op (beta)
+
+Two Steam friends play any level together: **Co-op** in the main menu, then *Invite a Friend*. The one who leads chooses the level, the difficulty and the rules.
+
+- **Shared**: presents, checkpoints, lives and creatures. Each creature fights whoever is nearer. You each have your own health, weapons and score, and you
+  cannot hurt each other.
+- **Team**: out of health you are frozen in ice, and your friend thaws you. Both frozen: back to the checkpoint, and it costs a life. **Free**: as when you play alone.
+- **Both players need** this mod in the same version, and the extra levels ready to play those. It doesn't connect to the other two mods.
+- It was tried with two copies on one PC, not yet between two.
+
 ## Building
 
 Windows, 32-bit, MSVC 2022 and Rust (the i686 MSVC target).
